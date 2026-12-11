@@ -295,6 +295,84 @@ int main()
 	Check("sizes: no LZMA header", !PlausibleSizes(9, 800) && !PlausibleSizes(0, 800));
 	Check("sizes: nothing to unpack", !PlausibleSizes(400, 0));
 
+	// Finding the LzmaUncompress call in filesystem_stdio's code. Each fixture
+	// sits in a buffer big enough for its call's target, from the header check
+	// ("mov eax, 2609h") through the call.
+	{
+		using pak_cache::detail::FindCall;
+		const auto place = [](const std::vector<uint8_t>& site, size_t at, size_t copies = 1) {
+			std::vector<uint8_t> text(0x60000, 0xCC);
+			for (size_t c = 0; c < copies; ++c)
+				std::memcpy(&text[at + c * 0x400], site.data(), site.size());
+			return text;
+		};
+		const auto callOf = [](const std::vector<uint8_t>& site) { return static_cast<long long>(site.size() - 5); };
+		std::string w;
+#ifdef _WIN64
+		// The public build of 2026-12-11 (27128702), copied from its filesystem_stdio.dll:
+		// the buffer in r12 (each lea with a SIB byte), the locals at rsp+38h/40h/30h.
+		const std::vector<uint8_t> now = {
+			0xB8, 0x09, 0x26, 0x00, 0x00, 0x66, 0x41, 0x39, 0x04, 0x24, 0x75, 0x09, 0x66, 0x41, 0x83, 0x7C,
+			0x24, 0x02, 0x05, 0x74, 0x0D, 0x48, 0x8D, 0x0D, 0x63, 0x0C, 0x09, 0x00, 0xFF, 0x15, 0x1D, 0xE2,
+			0x08, 0x00, 0x49, 0x8D, 0x4C, 0x24, 0x04, 0x48, 0xC7, 0x44, 0x24, 0x28, 0x05, 0x00, 0x00, 0x00,
+			0x48, 0x89, 0x4C, 0x24, 0x20, 0x4D, 0x8D, 0x44, 0x24, 0x09, 0x48, 0x8B, 0x4C, 0x24, 0x38, 0x4C,
+			0x8D, 0x4C, 0x24, 0x40, 0x48, 0x8D, 0x54, 0x24, 0x30, 0xE8, 0x01, 0xEF, 0x02, 0x00,
+		};
+		// 12.03's shape (the pattern it was made for): the buffer in r15, the locals at rsp+40h/48h/38h.
+		const std::vector<uint8_t> older = {
+			0xB8, 0x09, 0x26, 0x00, 0x00, 0x66, 0x41, 0x39, 0x07, 0x75, 0x08, 0x66, 0x41, 0x83, 0x7F, 0x02,
+			0x05, 0x74, 0x00,
+			0x49, 0x8D, 0x4F, 0x04, 0x48, 0xC7, 0x44, 0x24, 0x28, 0x05, 0x00, 0x00, 0x00,
+			0x48, 0x89, 0x4C, 0x24, 0x20, 0x4D, 0x8D, 0x47, 0x09, 0x48, 0x8B, 0x4C, 0x24, 0x40,
+			0x4C, 0x8D, 0x4C, 0x24, 0x48, 0x48, 0x8D, 0x54, 0x24, 0x38, 0xE8, 0x00, 0x10, 0x00, 0x00,
+		};
+		const size_t leaAt = 34;   // in `now`: lea rcx, [r12+4]
+#else
+		// The public build of 2026-12-11 (27128702), copied from its filesystem_stdio.dll: locals at ebp-8/-4.
+		const std::vector<uint8_t> now = {
+			0xB8, 0x09, 0x26, 0x00, 0x00, 0x66, 0x39, 0x01, 0x75, 0x07, 0x66, 0x83, 0x79, 0x02, 0x05, 0x74,
+			0x11, 0x68, 0x08, 0x25, 0x09, 0x10, 0xFF, 0x15, 0xC0, 0x02, 0x09, 0x10, 0x8B, 0x4D, 0x1C, 0x83,
+			0xC4, 0x04, 0x6A, 0x05, 0x8D, 0x41, 0x04, 0x50, 0x8D, 0x45, 0xF8, 0x50, 0x8D, 0x41, 0x09, 0x50,
+			0x8D, 0x45, 0xFC, 0x50, 0xFF, 0x75, 0x14, 0xE8, 0x73, 0x3A, 0x02, 0x00,
+		};
+		// 12.03's shape: locals at ebp-0Ch/-8.
+		std::vector<uint8_t> older = now;
+		older[42] = 0xF4;
+		older[50] = 0xF8;
+		const size_t leaAt = 36;   // in `now`: lea eax, [ecx+4]
+#endif
+		const size_t at = 0x1000;
+		Check("lzma call: today's build found, at its call", FindCall(place(now, at).data(), 0x60000, w) == static_cast<long long>(at) + callOf(now));
+		Check("lzma call: the build it was made for still found", FindCall(place(older, at).data(), 0x60000, w) == static_cast<long long>(at) + callOf(older));
+		Check("lzma call: twice is refused", FindCall(place(now, at, 2).data(), 0x60000, w) == -1 && w.find("more than once") != std::string::npos);
+		Check("lzma call: none is refused", FindCall(place({ 0x90 }, at).data(), 0x60000, w) == -1 && w.find("wasn't found") != std::string::npos);
+		std::vector<uint8_t> noHeader = now;
+		noHeader[0] = 0x90;
+		Check("lzma call: no header check before it, refused", FindCall(place(noHeader, at).data(), 0x60000, w) == -1 && w.find("header") != std::string::npos);
+		Check("lzma call: a target outside the code, refused", FindCall(place(now, 0x5F000).data(), 0x60000, w) == -1);
+#ifdef _WIN64
+		std::vector<uint8_t> rsp = now;
+		rsp[leaAt] = 0x48;                       // lea rcx, [rsp+4]: not the entry's buffer
+		Check("lzma call: [rsp+4] isn't the buffer", FindCall(place(rsp, at).data(), 0x60000, w) == -1);
+		std::vector<uint8_t> twoRegs = older;
+		twoRegs[39] = 0x46;                      // lea r8, [r14+9] after lea rcx, [r15+4]
+		Check("lzma call: the two leas on different registers, refused", FindCall(place(twoRegs, at).data(), 0x60000, w) == -1);
+		std::vector<uint8_t> sameLocal = now;
+		sameLocal[67] = 0x38;                    // &srcLen at the same place as dest
+		Check("lzma call: two arguments on one local, refused", FindCall(place(sameLocal, at).data(), 0x60000, w) == -1);
+		std::vector<uint8_t> props6 = now;
+		props6[44] = 0x06;                       // props size 6
+		Check("lzma call: another props size, refused", FindCall(place(props6, at).data(), 0x60000, w) == -1);
+#else
+		std::vector<uint8_t> sameLocal = now;
+		sameLocal[50] = 0xF8;                    // both locals at ebp-8
+		Check("lzma call: two arguments on one local, refused", FindCall(place(sameLocal, at).data(), 0x60000, w) == -1);
+		std::vector<uint8_t> otherBuf = now;
+		otherBuf[leaAt + 1] = 0x42;              // lea eax, [edx+4]
+		Check("lzma call: another buffer register, refused", FindCall(place(otherBuf, at).data(), 0x60000, w) == -1);
+#endif
+	}
+
 	std::printf("%d/%d checks passed\n", g_count - g_failures, g_count);
 	return g_failures == 0 ? 0 : 1;
 }

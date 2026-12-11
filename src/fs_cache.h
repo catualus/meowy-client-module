@@ -166,5 +166,11 @@ namespace fs_cache
 		// `original`, or is already `ours`. False, and nothing changed, if
 		// something else's is there.
 		bool SwapIn(void** slot, void* original, void* ours);
+
+		// Where in `code` (one function's first `size` bytes) it tests a string
+		// for "rb" (cmp byte [reg],'r' then cmp byte [reg+1],'b', the same
+		// register), as FS_fopen does with its options; -1 if it doesn't before
+		// the function ends (two int3s). How Install finds FS_fopen's slot.
+		long RbCheckAt(const uint8_t* code, size_t size);
 	}
 }

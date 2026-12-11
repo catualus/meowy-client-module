@@ -62,6 +62,11 @@ namespace pak_cache
 		void Clear();
 		void SetActiveForTest(bool on);
 		unsigned GenerationForTest();
+		// The LzmaUncompress call in CZipPackFile::ReadFromPack, in filesystem_stdio's
+		// code `text` (this build's shape): where its call instruction starts, or -1
+		// and why (none, more than one, no zip-LZMA header check before it, a call
+		// outside `text`).
+		long long FindCall(const uint8_t* text, size_t size, std::string& why);
 		struct Stats { uint64_t hits, misses; uint64_t savedBytes; size_t heldBytes, entries; uint64_t prefetched, waited; };
 		Stats Get();
 

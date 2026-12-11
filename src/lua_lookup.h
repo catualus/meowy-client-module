@@ -18,8 +18,9 @@
 // player switches servers.
 //
 // It refuses (and leaves the game's own scan in place) unless:
-//   * the scan in client.dll matches byte for byte, once, and its compare is
-//     a plain strcmp;
+//   * the scan in client.dll matches one of the known compiles byte for byte
+//     (GMod 2026.11.04; the 2026-12 public build 27128702), once in all, and
+//     its compare is a plain strcmp (called, or inlined in the pattern);
 //   * the table is an engine.dll CNetworkStringTable (its RTTI says so);
 //   * FindStringIndex finds every entry of the table at its own index (checked
 //     at every join before the table is used, and for entries added later).
@@ -71,8 +72,9 @@ namespace lua_lookup
 		std::string BuildStubForTest(const uint8_t* site, uintptr_t siteAt, uintptr_t stubAt, uintptr_t resolveAt);
 
 		// Finds the scan in a code section (as loaded, or as read from the file:
-		// only relative branches are followed). Returns its offset, or -1 if it
-		// isn't there exactly once or its compare isn't strcmp; `why` says which.
+		// only relative branches are followed). Returns its offset, or -1 if no
+		// known compile of it is there exactly once (in all) or its compare isn't
+		// strcmp; `why` says which.
 		long long FindSite(const uint8_t* text, size_t size, std::string& why);
 	}
 }

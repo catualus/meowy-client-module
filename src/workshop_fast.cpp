@@ -195,23 +195,58 @@ namespace workshop_fast
 			return found;
 		}
 
-		// The code reads [rcx+disp] for each field Think must still use.
-		bool ReadsFields(const unsigned char* fn)
+	}
+#endif
+
+	namespace detail
+	{
+		bool ThinkLooksRight(const unsigned char* fn, size_t size)
 		{
+			// Field offsets as in the hook above (kept here too: this part is built everywhere, for the tests).
+			constexpr unsigned kPend = 0x28, kRem = 0x5c, kReq = 0x88, kCur = 0x60, kQueue = 0x50;
+			if (!fn || size < 0x80 + 5)
+				return false;
+			// The first 0x80 bytes read [rcx+disp] for the pending count, the remaining count and the request.
 			bool d28 = false, d5c = false, d88 = false;
-			for (int i = 0; i < 0x80; ++i)
+			for (size_t i = 0; i < 0x80; ++i)
 			{
 				const unsigned char m = fn[i];
 				if ((m & 0xC7) == 0x41)
 				{
-					d28 |= fn[i + 1] == kPendingDetails;
-					d5c |= fn[i + 1] == kRemaining;
+					d28 |= fn[i + 1] == kPend;
+					d5c |= fn[i + 1] == kRem;
 				}
-				else if ((m & 0xC7) == 0x81 && *reinterpret_cast<const uint32_t*>(fn + i + 1) == kRequest)
-					d88 = true;
+				else if ((m & 0xC7) == 0x81)
+				{
+					const unsigned disp = fn[i + 1] | (fn[i + 2] << 8) | (fn[i + 3] << 16) | (static_cast<unsigned>(fn[i + 4]) << 24);
+					d88 |= disp == kReq;
+				}
 			}
-			return d28 && d5c && d88;
+			if (!(d28 && d5c && d88))
+				return false;
+			// lea r64,[rcx+60h] (48/4C 8D, mod 01 rm 001, disp8 60h), then within 32 bytes
+			// mov r64,[rcx+50h] (48/4C 8B, mod 01 rm 001, disp8 50h). Exactly one such pair.
+			auto rexW = [](unsigned char b) { return b == 0x48 || b == 0x4C; };
+			int pairs = 0;
+			for (size_t i = 0; i + 4 <= size; ++i)
+			{
+				if (!(rexW(fn[i]) && fn[i + 1] == 0x8D && (fn[i + 2] & 0xC7) == 0x41 && fn[i + 3] == kCur))
+					continue;
+				for (size_t j = i + 4; j + 4 <= size && j < i + 4 + 32; ++j)
+					if (rexW(fn[j]) && fn[j + 1] == 0x8B && (fn[j + 2] & 0xC7) == 0x41 && fn[j + 3] == kQueue)
+					{
+						++pairs;
+						break;
+					}
+			}
+			return pairs == 1;
 		}
+	}
+
+#if defined(_WIN64)
+	namespace
+	{
+		constexpr size_t kThinkScan = 0x300;   // how much of Think ThinkLooksRight reads
 	}
 
 	bool Install(std::string& why)
@@ -232,7 +267,7 @@ namespace workshop_fast
 			why = "CServerAddons' table wasn't found";
 			return false;
 		}
-		if (!text.Has(*think, 0x90) || !ReadsFields(static_cast<const unsigned char*>(*think)))
+		if (!text.Has(*think, kThinkScan) || !detail::ThinkLooksRight(static_cast<const unsigned char*>(*think), kThinkScan))
 		{
 			why = "CServerAddons::Think isn't as expected (a different client.dll build)";
 			return false;

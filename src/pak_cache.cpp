@@ -156,34 +156,82 @@ namespace
 	//   lea  rdx, [rsp+38h]             ; &destLen
 	//   call LzmaUncompress             ; <- pointed at the cache
 	// rX, the entry's buffer, is whichever register the compiler picked: r13
-	// up to 11.04, r15 in 12.03. Its bytes are wild here; ShapeOk checks both
-	// leas use the same one.
-	const int kPattern[] = {
-		WILD, 0x8D, WILD, 0x04,
-		0x48, 0xC7, 0x44, 0x24, 0x28, 0x05, 0x00, 0x00, 0x00,
-		0x48, 0x89, 0x4C, 0x24, 0x20,
-		WILD, 0x8D, WILD, 0x09,
-		0x48, 0x8B, 0x4C, 0x24, 0x40,
-		0x4C, 0x8D, 0x4C, 0x24, 0x48,
-		0x48, 0x8D, 0x54, 0x24, 0x38,
-		0xE8, WILD, WILD, WILD, WILD,
-	};
-	// "lea rcx, [rX+disp8]" (REX.W, B for r8-r15; modrm 01 001 rX) and
-	// "lea r8, [rX+disp8]" (REX.WR, the same B; modrm 01 000 rX), rX the same
-	// register and not rsp/r12 (those need a SIB byte).
-	bool ShapeOk(const uint8_t* p)
+	// up to 11.04, r15 in 12.03, r12 in the public build of 2026-12-11
+	// (27128702), where each lea takes a SIB byte (49 8D 4C 24 04 /
+	// 4D 8D 44 24 09). The three locals moved with the frame too: dest /
+	// &srcLen / &destLen at rsp+40h/48h/38h until 12.03, rsp+38h/40h/30h in
+	// 27128702. MatchLen takes any of these: both leas on the same rX (not
+	// rsp), the two outgoing arguments exactly as above, and three different
+	// locals above them (rsp+30h and up, 8-aligned).
+	//
+	// "lea reg, [rX+disp]" with REX `rexWR` (W, and R for r8) and reg field
+	// `reg`: its length (4, or 5 with r12's SIB byte), or 0. `base` gets rX.
+	size_t LeaBuf(const uint8_t* p, const uint8_t* end, uint8_t rexWR, uint8_t reg, uint8_t disp, int& base)
 	{
-		const uint8_t rexA = p[0], modA = p[2], rexB = p[18], modB = p[20];
-		return (rexA & 0xFE) == 0x48 && (rexB & 0xFE) == 0x4C && (rexA & 1) == (rexB & 1)
-			&& (modA & 0xF8) == 0x48 && (modB & 0xF8) == 0x40 && (modA & 7) == (modB & 7) && (modA & 7) != 4;
+		if (end - p < 4 || (p[0] & 0xFE) != rexWR || p[1] != 0x8D)
+			return 0;
+		const uint8_t m = p[2];
+		if ((m & 0xC0) != 0x40 || ((m >> 3) & 7) != reg)
+			return 0;
+		const int b = (m & 7) | ((p[0] & 1) << 3);
+		if ((m & 7) == 4)
+		{
+			// A SIB byte: only [r12+disp8] (base r12, no index), never rsp.
+			if (b != 12 || end - p < 5 || p[3] != 0x24 || p[4] != disp)
+				return 0;
+			base = b;
+			return 5;
+		}
+		if (p[3] != disp)
+			return 0;
+		base = b;
+		return 4;
+	}
+
+	// The whole site at p: its length through the call (the call is its last
+	// 5 bytes), or 0.
+	size_t MatchLen(const uint8_t* p, const uint8_t* end)
+	{
+		int bufA = -1, bufB = -2;
+		size_t n = LeaBuf(p, end, 0x48, 1, 0x04, bufA);   // lea rcx, [rX+4]
+		if (!n)
+			return 0;
+		static const uint8_t kArgs[] = {
+			0x48, 0xC7, 0x44, 0x24, 0x28, 0x05, 0x00, 0x00, 0x00,   // mov qword [rsp+28h], 5
+			0x48, 0x89, 0x4C, 0x24, 0x20,                           // mov [rsp+20h], rcx
+		};
+		if (static_cast<size_t>(end - p) < n + sizeof(kArgs) || std::memcmp(p + n, kArgs, sizeof(kArgs)) != 0)
+			return 0;
+		n += sizeof(kArgs);
+		const size_t lea2 = LeaBuf(p + n, end, 0x4C, 0, 0x09, bufB);   // lea r8, [rX+9]
+		if (!lea2 || bufA != bufB)
+			return 0;
+		n += lea2;
+		// mov rcx,[rsp+D] / lea r9,[rsp+S] / lea rdx,[rsp+L] / call rel32
+		static const uint8_t kTail[] = {
+			0x48, 0x8B, 0x4C, 0x24, 0x00,
+			0x4C, 0x8D, 0x4C, 0x24, 0x00,
+			0x48, 0x8D, 0x54, 0x24, 0x00,
+			0xE8,
+		};
+		if (static_cast<size_t>(end - p) < n + sizeof(kTail) + 4)
+			return 0;
+		for (size_t i = 0; i < sizeof(kTail); ++i)
+			if (i % 5 != 4 && p[n + i] != kTail[i])
+				return 0;
+		const uint8_t d = p[n + 4], s = p[n + 9], l = p[n + 14];
+		const auto local = [](uint8_t o) { return o >= 0x30 && o < 0x80 && (o & 7) == 0; };
+		if (!local(d) || !local(s) || !local(l) || d == s || d == l || s == l)
+			return 0;
+		return n + sizeof(kTail) + 4;
 	}
 #else
 	// filesystem_stdio.dll x86 (same builds), the same call, __stdcall:
 	//   push 5 / lea eax,[ecx+4] / push eax / lea eax,[ebp-A] / push eax /
 	//   lea eax,[ecx+9] / push eax / lea eax,[ebp-B] / push eax / push [ebp+14h] / call
 	// The two locals (&destLen, &srcLen) moved with the frame: -8/-4 up to
-	// 11.04, -0Ch/-8 in 12.03. Their offsets are wild; ShapeOk checks both
-	// are below ebp and different.
+	// 11.04, -0Ch/-8 in 12.03, -8/-4 again in 27128702 (2026-12-11). Their
+	// offsets are wild; ShapeOk checks both are below ebp and different.
 	const int kPattern[] = {
 		0x6A, 0x05,
 		0x8D, 0x41, 0x04, 0x50,
@@ -198,9 +246,19 @@ namespace
 		const int8_t a = static_cast<int8_t>(p[8]), b = static_cast<int8_t>(p[16]);
 		return a < 0 && b < 0 && a != b;
 	}
-#endif
 	constexpr size_t kPatternLen = sizeof(kPattern) / sizeof(kPattern[0]);
-	constexpr size_t kCallAt = kPatternLen - 5;
+	bool Matches(const uint8_t* p)
+	{
+		for (size_t i = 0; i < kPatternLen; ++i)
+			if (kPattern[i] != WILD && p[i] != static_cast<uint8_t>(kPattern[i]))
+				return false;
+		return ShapeOk(p);
+	}
+	size_t MatchLen(const uint8_t* p, const uint8_t* end)
+	{
+		return static_cast<size_t>(end - p) >= kPatternLen && Matches(p) ? kPatternLen : 0;
+	}
+#endif
 	// The header check just before: "mov eax, 2609h" (the zip-LZMA version, then props size 5).
 	const uint8_t kHeaderCheck[] = { 0xB8, 0x09, 0x26, 0x00, 0x00 };
 	constexpr size_t kHeaderWithin = 0x40;
@@ -222,14 +280,6 @@ namespace
 		// src is the entry's buffer + 9 (header and props) and *srcLen the buffer's
 		// size, so *srcLen - 9 bytes can be read at src (the call site's own shape).
 		return pak_cache::detail::Decode(g_original, dest, destLen, src, srcLen, props, propsSize, *srcLen - 9);
-	}
-
-	bool Matches(const uint8_t* p)
-	{
-		for (size_t i = 0; i < kPatternLen; ++i)
-			if (kPattern[i] != WILD && p[i] != static_cast<uint8_t>(kPattern[i]))
-				return false;
-		return ShapeOk(p);
 	}
 
 	bool WriteCode(uint8_t* at, const void* bytes, size_t len)
@@ -660,6 +710,52 @@ namespace pak_cache
 			ClearAndFree([]() {});
 		}
 
+		long long FindCall(const uint8_t* text, size_t size, std::string& why)
+		{
+#ifdef _WIN32
+			const uint8_t* end = text + size;
+			const uint8_t* found = nullptr;
+			size_t foundLen = 0;
+			int count = 0;
+			for (const uint8_t* p = text; p < end; ++p)
+			{
+				if (const size_t n = MatchLen(p, end))
+				{
+					found = p;
+					foundLen = n;
+					++count;
+				}
+			}
+			if (count != 1)
+			{
+				why = count == 0 ? "the LZMA call wasn't found (a different GMod build)" : "the LZMA call was found more than once";
+				return -1;
+			}
+			bool header = false;
+			for (size_t back = 1; back <= kHeaderWithin && found - back >= text; ++back)
+				header = header || std::memcmp(found - back, kHeaderCheck, sizeof(kHeaderCheck)) == 0;
+			if (!header)
+			{
+				why = "no zip-LZMA header check before the call";
+				return -1;
+			}
+			const uint8_t* site = found + foundLen - 5;
+			int32_t rel;
+			std::memcpy(&rel, site + 1, sizeof(rel));
+			const long long target = (site - text) + 5 + static_cast<long long>(rel);
+			if (target < 0 || target >= static_cast<long long>(size))
+			{
+				why = "the call goes outside filesystem_stdio";
+				return -1;
+			}
+			return site - text;
+#else
+			(void)text; (void)size;
+			why = "Windows only";
+			return -1;
+#endif
+		}
+
 		void SetActiveForTest(bool on) { g_active = on; }
 		unsigned GenerationForTest() { return g_gen.load(); }
 
@@ -684,38 +780,17 @@ namespace pak_cache
 			why = g_why = "filesystem_stdio.dll not found";
 			return false;
 		}
-		uint8_t* found = nullptr;
-		int count = 0;
-		for (size_t i = 0; i + kPatternLen <= size; ++i)
+		std::string findWhy;
+		const long long callAt = detail::FindCall(text, size, findWhy);
+		if (callAt < 0)
 		{
-			if (Matches(text + i))
-			{
-				found = text + i;
-				++count;
-			}
-		}
-		if (count != 1)
-		{
-			why = g_why = count == 0 ? "the LZMA call wasn't found (a different GMod build)" : "the LZMA call was found more than once";
+			why = g_why = findWhy;
 			return false;
 		}
-		bool header = false;
-		for (size_t back = 1; back <= kHeaderWithin && found - back >= text; ++back)
-			header = header || std::memcmp(found - back, kHeaderCheck, sizeof(kHeaderCheck)) == 0;
-		if (!header)
-		{
-			why = g_why = "no zip-LZMA header check before the call";
-			return false;
-		}
-		uint8_t* site = found + kCallAt;
+		uint8_t* site = text + callAt;
 		int32_t rel;
 		std::memcpy(&rel, site + 1, sizeof(rel));
 		const uint8_t* target = site + 5 + rel;
-		if (target < text || target >= text + size)
-		{
-			why = g_why = "the call goes outside filesystem_stdio";
-			return false;
-		}
 #ifdef _WIN64
 		uint8_t* stub = StubNear(site);
 		if (!stub)
