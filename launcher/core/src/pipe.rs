@@ -173,12 +173,12 @@ mod server {
     /// Who may connect: given the client's image path (lowercase), yes or no.
     pub type ClientCheck = Box<dyn Fn(&str) -> bool + Send>;
 
-    /// A client is the game when its image is gmod.exe/hl2.exe under `game_root`
+    /// A client is the game when its image is gmod.exe/gmod_win64.exe/hl2.exe under `game_root`
     /// (either of its `folder_forms`).
     pub fn is_game_client(image: &str, game_root: &Path) -> bool {
         let image = image.to_lowercase();
         super::folder_forms(game_root).iter().any(|root| image.starts_with(root))
-            && (image.ends_with("\\gmod.exe") || image.ends_with("\\hl2.exe"))
+            && (image.ends_with("\\gmod.exe") || image.ends_with("\\gmod_win64.exe") || image.ends_with("\\hl2.exe"))
     }
 
     fn client_image(pipe: HANDLE) -> Option<String> {
@@ -514,6 +514,8 @@ mod tests {
         let root = std::path::Path::new("C:\\Steam\\steamapps\\common\\GarrysMod");
         assert!(is_game_client("c:\\steam\\steamapps\\common\\garrysmod\\bin\\win64\\gmod.exe", root));
         assert!(is_game_client("c:\\steam\\steamapps\\common\\garrysmod\\hl2.exe", root));
+        assert!(is_game_client("c:\\steam\\steamapps\\common\\garrysmod\\gmod_win64.exe", root), "the 2026-12 layout");
+        assert!(!is_game_client("c:\\users\\a\\gmod_win64.exe", root));
         assert!(!is_game_client("c:\\steam\\steamapps\\common\\garrysmodx\\gmod.exe", root));
         assert!(!is_game_client("c:\\users\\a\\gmod.exe", root));
         assert!(!is_game_client("c:\\steam\\steamapps\\common\\garrysmod\\bin\\win64\\other.exe", root));

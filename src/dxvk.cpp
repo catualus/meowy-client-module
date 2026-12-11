@@ -435,12 +435,30 @@ namespace dxvk
 	{
 		Paths p;
 #ifdef _WIN64
+		// Two layouts. Before the 2026-12 update: GarrysMod\bin\win64\gmod.exe. Since:
+		// GarrysMod\gmod_win64.exe, beside the 32-bit GarrysMod\gmod.exe. The game's
+		// DLLs stay in bin\win64 either way, and shaderapidx9.dll there loads
+		// d3d9.dll from its own folder first (seen 2026-12-11: a d3d9.dll in
+		// bin\win64 was the one loaded by gmod_win64.exe). So the files always go
+		// in bin\win64, never in GarrysMod\ where the 32-bit gmod.exe would find
+		// a 64-bit d3d9.dll.
 		const std::wstring lower = Lower(exePath);
-		const std::wstring tail = L"\\bin\\win64\\gmod.exe";
-		if (lower.size() <= tail.size() || lower.compare(lower.size() - tail.size(), tail.size(), tail) != 0)
+		const auto endsWith = [&](const std::wstring& tail) {
+			return lower.size() > tail.size() && lower.compare(lower.size() - tail.size(), tail.size(), tail) == 0;
+		};
+		const std::wstring oldTail = L"\\bin\\win64\\gmod.exe";
+		const std::wstring newTail = L"\\gmod_win64.exe";
+		std::wstring root;
+		if (endsWith(oldTail))
+			root = exePath.substr(0, exePath.size() - oldTail.size());
+		else if (endsWith(newTail))
+			root = exePath.substr(0, exePath.size() - newTail.size());
+		else
 			return p;
-		const std::wstring exeDir = exePath.substr(0, exePath.size() - std::wstring(L"\\gmod.exe").size());
-		const std::wstring root = exePath.substr(0, exePath.size() - tail.size());
+		// The old layout keeps the exe's own spelling of the folder (it's the same folder).
+		const std::wstring exeDir = endsWith(oldTail)
+			? exePath.substr(0, exePath.size() - std::wstring(L"\\gmod.exe").size())
+			: root + L"\\bin\\win64";
 		p.dll = exeDir + L"\\d3d9.dll";
 		p.aside = exeDir + L"\\d3d9.meowy-off";
 		p.dxvk = exeDir + L"\\dxvk_d3d9.dll";

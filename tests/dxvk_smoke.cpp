@@ -101,6 +101,15 @@ static void PathsCheck()
 	Check(p.dxvk == L"D:\\Steam\\steamapps\\common\\GarrysMod\\bin\\win64\\dxvk_d3d9.dll"
 		&& p.dxvkAside == L"D:\\Steam\\steamapps\\common\\GarrysMod\\bin\\win64\\dxvk_d3d9.meowy-off", "DXVK beside it as dxvk_d3d9.dll");
 	Check(PathsFor(L"d:\\x\\BIN\\WIN64\\GMOD.EXE").dll == L"d:\\x\\BIN\\WIN64\\d3d9.dll", "any case");
+	// Since the 2026-12 update: GarrysMod\gmod_win64.exe, its DLLs still in bin\win64.
+	const Paths moved = PathsFor(L"D:\\Steam\\steamapps\\common\\GarrysMod\\gmod_win64.exe");
+	Check(moved.dll == L"D:\\Steam\\steamapps\\common\\GarrysMod\\bin\\win64\\d3d9.dll", "gmod_win64.exe: d3d9.dll in bin\\win64, not beside the exe");
+	Check(moved.dxvk == L"D:\\Steam\\steamapps\\common\\GarrysMod\\bin\\win64\\dxvk_d3d9.dll"
+		&& moved.aside == L"D:\\Steam\\steamapps\\common\\GarrysMod\\bin\\win64\\d3d9.meowy-off"
+		&& moved.dxvkAside == L"D:\\Steam\\steamapps\\common\\GarrysMod\\bin\\win64\\dxvk_d3d9.meowy-off", "gmod_win64.exe: the rest in bin\\win64 too");
+	Check(moved.conf == L"D:\\Steam\\steamapps\\common\\GarrysMod\\dxvk.conf", "gmod_win64.exe: dxvk.conf in the game's folder");
+	Check(PathsFor(L"d:\\x\\GMOD_WIN64.EXE").dll == L"d:\\x\\bin\\win64\\d3d9.dll", "gmod_win64.exe in any case");
+	Check(PathsFor(L"gmod_win64.exe").dll.empty(), "a bare name: not offered");
 #else
 	Check(p.dll.empty(), "32-bit: not offered");
 #endif

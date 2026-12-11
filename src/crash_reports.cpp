@@ -232,7 +232,8 @@ namespace
 	using crashes::MaskPaths;
 
 	// bits: 64 or 32 from the report's "Executable:" line (the 64-bit game is
-	// ...\bin\win64\gmod.exe), 0 when it has none. Only that is taken from the
+	// ...\bin\win64\gmod.exe, or ...\gmod_win64.exe since the 2026-12 update),
+	// 0 when it has none. Only that is taken from the
 	// line: the path itself can hold the Windows user name.
 	std::string LuaSection(const std::wstring& path, int* bits = nullptr)
 	{
@@ -252,7 +253,8 @@ namespace
 				std::string line = text.substr(exe, text.find('\n', exe) - exe);
 				for (char& c : line)
 					c = static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
-				*bits = line.find("\\win64\\") != std::string::npos || line.find("/win64/") != std::string::npos ? 64 : 32;
+				*bits = line.find("\\win64\\") != std::string::npos || line.find("/win64/") != std::string::npos
+					|| line.find("gmod_win64.exe") != std::string::npos ? 64 : 32;
 			}
 		}
 

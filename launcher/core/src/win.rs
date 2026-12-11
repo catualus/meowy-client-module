@@ -507,12 +507,13 @@ pub enum Event {
     Ended { exit_code: u32, created: i64 },
 }
 
-/// Follows `gmod.exe`/`hl2.exe` processes whose image is under the game's
-/// folder. GMod's own Chromium helpers are `gmod.exe` too, with the same
-/// image, so any process whose parent is a followed one with the same image
-/// isn't followed. Steam's 32-bit root `gmod.exe` starts `bin\win64\gmod.exe`
-/// and exits, so a session ends when the last followed process exits; its
-/// exit code is the session's.
+/// Follows `gmod.exe`/`gmod_win64.exe`/`hl2.exe` processes whose image is
+/// under the game's folder. GMod's own Chromium helpers have the game's image
+/// too, so any process whose parent is a followed one with the same image
+/// isn't followed. On the older x86-64 branch Steam's 32-bit root `gmod.exe`
+/// starts `bin\win64\gmod.exe` and exits (since the 2026-12 update Steam starts
+/// `gmod_win64.exe` itself), so a session ends when the last followed process
+/// exits; its exit code is the session's.
 ///
 /// While no game runs it looks every `idle_ms` (5 s in the launcher), or
 /// every 500 ms for a minute after `wake_watcher` (the launcher started the
@@ -573,7 +574,7 @@ fn exe_is(name: &[u16], want: &str) -> bool {
         && name[..len].iter().zip(want.bytes()).all(|(&c, w)| c < 128 && (c as u8).to_ascii_lowercase() == w)
 }
 
-/// (pid, parent pid) of every process named gmod.exe or hl2.exe.
+/// (pid, parent pid) of every process named gmod.exe, gmod_win64.exe or hl2.exe.
 fn candidates() -> Vec<(u32, u32)> {
     let mut out = Vec::new();
     // SAFETY: a snapshot handle we close; the entry's size is set as required.
@@ -586,7 +587,7 @@ fn candidates() -> Vec<(u32, u32)> {
         e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
         let mut more = Process32FirstW(snap, &mut e) != 0;
         while more {
-            if exe_is(&e.szExeFile, "gmod.exe") || exe_is(&e.szExeFile, "hl2.exe") {
+            if exe_is(&e.szExeFile, "gmod.exe") || exe_is(&e.szExeFile, "gmod_win64.exe") || exe_is(&e.szExeFile, "hl2.exe") {
                 out.push((e.th32ProcessID, e.th32ParentProcessID));
             }
             more = Process32NextW(snap, &mut e) != 0;

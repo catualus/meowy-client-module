@@ -58,8 +58,11 @@ $ErrorActionPreference = "Stop"
 Set-StrictMode -Version 3.0   # a misspelled or missing variable or property is an error, not an empty value
 
 if ($Server -notmatch '^\d{1,3}(\.\d{1,3}){3}:\d{1,5}$') { throw "Server must look like 1.2.3.4:27015." }
-$exe = if ($Bits -eq 64) { Join-Path $Game "bin\win64\gmod.exe" } else { Join-Path $Game "bin\gmod.exe" }
-if (-not (Test-Path $exe)) { throw "$exe not found: -Game is the GarrysMod folder, and -Bits 64 needs the x86-64 branch." }
+# Since the 2026-12 update the 64-bit game is GarrysMod\gmod_win64.exe; before, bin\win64\gmod.exe.
+$exe = if ($Bits -eq 64) {
+	@((Join-Path $Game "gmod_win64.exe"), (Join-Path $Game "bin\win64\gmod.exe")) | Where-Object { Test-Path $_ } | Select-Object -First 1
+} else { Join-Path $Game "bin\gmod.exe" }
+if (-not $exe -or -not (Test-Path $exe)) { throw "The game's exe wasn't found: -Game is the GarrysMod folder, and -Bits 64 needs 64-bit Garry's Mod." }
 $log = Join-Path $Game "garrysmod\console.log"
 $cfg = Join-Path $Game "garrysmod\cfg"
 $data = Join-Path $env:LOCALAPPDATA "MeowyClientPack"

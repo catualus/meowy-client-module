@@ -109,6 +109,7 @@ namespace hitch_sampler
 			{ "tier0.dll", "game" },
 			{ "vstdlib.dll", "game" },
 			{ "gmod.exe", "game" },
+			{ "gmod_win64.exe", "game" },
 			{ "hl2.exe", "game" },
 			{ "menusystem.dll", "game" },
 			{ "launcher.dll", "game" },

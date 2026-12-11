@@ -56,9 +56,13 @@ function M.strongest(facts)
 	return best
 end
 
-local function gameExe(arch)
-	if arch == "x86" then return "GarrysMod\\hl2.exe" end
-	return "GarrysMod\\bin\\win64\\gmod.exe"
+-- The exe Windows' graphics settings need: the running one (facts.exe, from the
+-- game's folder on), else the 2026-12 layout's (GarrysMod\gmod_win64.exe, and
+-- GarrysMod\gmod.exe for the 32-bit game).
+local function gameExe(facts)
+	if type(facts.exe) == "string" and facts.exe ~= "" then return facts.exe end
+	if facts.arch == "x86" then return "GarrysMod\\gmod.exe" end
+	return "GarrysMod\\gmod_win64.exe"
 end
 
 M.BRANCH_STEPS = "In Steam: Library, right-click Garry's Mod, Properties, Betas, and pick "
@@ -92,7 +96,7 @@ function M.diagnose(facts, cvars)
 				id = "gpu",
 				title = T("Garry's Mod is using {0}. You have {1}.", str(used.name), str(strong.name)),
 				text = T("Open Windows' Graphics settings, add Garry's Mod (Browse: steamapps\\common\\{0}), "
-					.. "choose Options, pick High performance ({1}), Save, and restart Garry's Mod.", gameExe(facts.arch), str(strong.name)),
+					.. "choose Options, pick High performance ({1}), Save, and restart Garry's Mod.", gameExe(facts), str(strong.name)),
 				action = "graphics_settings",
 				action_label = "Open Graphics settings",
 			}

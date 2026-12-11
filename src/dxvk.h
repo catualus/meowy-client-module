@@ -10,8 +10,10 @@
 // 0 frames over 50 ms against 5. A singleplayer bench on the same PC (2026-11-02)
 // had it slower, so it stays a choice the player makes, not a default.
 //
-// How: the game loads d3d9.dll from gmod.exe's own folder before Windows' own,
-// so the switch is files next to gmod.exe (GarrysMod\bin\win64): DXVK 3.1.1's
+// How: the game loads d3d9.dll from its DLLs' folder (GarrysMod\bin\win64, where
+// the 64-bit gmod.exe was until the 2026-12 update moved the exe to
+// GarrysMod\gmod_win64.exe) before Windows' own, so the switch is files in
+// GarrysMod\bin\win64 (PathsFor): DXVK 3.1.1's
 // x64 d3d9.dll (the pinned file of dxvk-3.1.1.tar.gz, SHA-256 kDllSha256),
 // carried inside this DLL compressed (CMakeLists.txt checks it at build time;
 // Install checks it again before writing), as dxvk_d3d9.dll; and as d3d9.dll
@@ -141,8 +143,9 @@ namespace dxvk
 	// instance made and destroyed again. `what`: the device it would use, or why not.
 	bool VulkanReady(std::string& what);
 
-	// Where the files go for gmod.exe at `exePath`: <...>\GarrysMod\bin\win64\gmod.exe
-	// gives d3d9.dll beside it and dxvk.conf in GarrysMod\ (Steam starts the game
-	// there). Empty paths for anything else (32-bit Garry's Mod: not offered).
+	// Where the files go for the game's exe at `exePath`: <...>\GarrysMod\bin\win64\gmod.exe
+	// or <...>\GarrysMod\gmod_win64.exe give d3d9.dll in GarrysMod\bin\win64 and
+	// dxvk.conf in GarrysMod\ (Steam starts the game there). Empty paths for
+	// anything else (32-bit Garry's Mod: not offered).
 	Paths PathsFor(const std::wstring& exePath);
 }

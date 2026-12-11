@@ -5,6 +5,8 @@
 - **Fixed:** "Find the map on the Workshop" in a server's details did nothing.
 - **"FAKE" now needs real proof.** Find servers marks a server FAKE, with a real player count, only when our observer joined it and found two different kinds of evidence. Signs seen only from outside, by our checks or this PC's own, show as SUSPICIOUS with the reasons and no number. Server owners can appeal a label on meowynetwork.com/observer.
 
+- **Fixed for Garry's Mod's December update.** The update moved the 64-bit game to `GarrysMod\gmod_win64.exe`. Since then the Vulkan renderer switch had disappeared, crash reports from the 64-bit game were counted as 32-bit, and the PC doctor pointed Windows' graphics settings at an exe that no longer exists. The Meowy Launcher also stopped seeing the game running and would have fetched the 32-bit pack on updates. All of these work with both the old and the new layout now.
+
 - **Joins skip files a server never delivers.** Some servers list files for download that their download host doesn't have, and every join asked for each of them again and waited: on one server, 152 such files cost 15 seconds of every join. Once a file has failed to arrive on two joins in a row, the pack lets the game skip it on that server; every tenth join it's asked for again, in case the server was fixed. Nothing is written to your game's folders (Meowy settings → Performance, meowy_skip_missing_downloads).
 
 **New in 1.11.0:** smoother play and faster joins, on by default, and a Vulkan renderer to try.
