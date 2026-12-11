@@ -2,7 +2,19 @@
 // A Steam that stopped taking launches: restarted once, then visits pause.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { restartSteam, startGameOrRecover, launchFailuresInARow, resetLaunchFailures, keepDiskFree } from './supervisor.mjs';
+import {
+  restartSteam,
+  startGameOrRecover,
+  launchFailuresInARow,
+  resetLaunchFailures,
+  keepDiskFree,
+  ACCOUNT_BUSY,
+  ACCOUNT_RECHECK_MS,
+  markAccountBusy,
+  accountBusy,
+  accountFreeAgain,
+  resetAccountBusy,
+} from './supervisor.mjs';
 
 const GiB = 1024 ** 3;
 
@@ -86,6 +98,57 @@ test('no second launch when Steam never came back', quiet(async () => {
   assert.equal(ok, false);
   assert.equal(starts, 1);
   assert.equal(launchFailuresInARow(), 1);
+}));
+
+test('the account playing on another computer: not a failure, no second launch, Steam restarted once', quiet(async () => {
+  resetLaunchFailures();
+  let starts = 0;
+  let restarts = 0;
+  const r = await startGameOrRecover({ start: async () => (starts++, ACCOUNT_BUSY), restart: async () => (restarts++, true) });
+  assert.equal(r, ACCOUNT_BUSY);
+  assert.equal(starts, 1, 'never launched again into the prompt');
+  assert.equal(restarts, 1, 'the prompt and its launch are cleared');
+  assert.equal(launchFailuresInARow(), 0, "doesn't count towards the launch pause");
+}));
+
+test('the prompt after a Steam restart is still the account in use', quiet(async () => {
+  resetLaunchFailures();
+  const starts = [false, ACCOUNT_BUSY];
+  const r = await startGameOrRecover({ start: async () => starts.shift(), restart: async () => true });
+  assert.equal(r, ACCOUNT_BUSY);
+  assert.equal(launchFailuresInARow(), 0);
+}));
+
+test('while the account is in use: a launch every 10 minutes, visits resume once one goes through', quiet(async () => {
+  resetAccountBusy();
+  let t = 0;
+  const now = () => t;
+  assert.equal(accountBusy(), false);
+  assert.equal(await accountFreeAgain({ start: async () => assert.fail('not paused'), now }), true);
+
+  markAccountBusy(now);
+  assert.equal(accountBusy(), true);
+  let tries = 0;
+  const stillBusy = { start: async () => (tries++, ACCOUNT_BUSY), now };
+  t += 60 * 1000;
+  assert.equal(await accountFreeAgain(stillBusy), false);
+  assert.equal(tries, 0, 'too soon to try');
+  t = ACCOUNT_RECHECK_MS;
+  assert.equal(await accountFreeAgain(stillBusy), false);
+  assert.equal(tries, 1);
+  t += 60 * 1000;
+  assert.equal(await accountFreeAgain(stillBusy), false);
+  assert.equal(tries, 1, 'the clock restarts after each try');
+
+  // Another kind of failure keeps the pause (and is counted elsewhere).
+  t += ACCOUNT_RECHECK_MS;
+  assert.equal(await accountFreeAgain({ start: async () => false, now }), false);
+  assert.equal(accountBusy(), true);
+
+  // The other session ended: the launch goes through and visits go on.
+  t += ACCOUNT_RECHECK_MS;
+  assert.equal(await accountFreeAgain({ start: async () => true, now }), true);
+  assert.equal(accountBusy(), false);
 }));
 
 test('restartSteam waits for Steam to come back, then lets it settle', quiet(async () => {

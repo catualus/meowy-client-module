@@ -16,7 +16,7 @@ exploit). It runs as a user that can't do anything else:
 | `obsadmin` | you | SSH (the host root's keys) and sudo |
 
 - **The supervisor never hands its environment to the game.** Everything it does to the game
-  (start it, click through Steam's prompt, quit it, put the loader in and take it out, empty
+  (start it, watch for Steam's prompt, quit it, put the loader in and take it out, empty
   `console.log` and `data/`) goes through `sudo -n -u observer /opt/observer/game-ctl <command>`.
   sudo starts it with a fresh environment and game-ctl builds its own, so the token never reaches
   Steam or GMod. GMod is launched through the Steam that `observer-desktop` runs, inside that
@@ -134,8 +134,25 @@ That usually needs a person: open the browser view (section 3) and check whether
 out or showing a dialog.
 
 ```bash
-journalctl -u observer --since -2h -o cat | grep -E 'game_start|steam_|launch_paused|visit_failed'
+journalctl -u observer --since -2h -o cat | grep -E 'game_start|steam_|launch_paused|account_|visit_failed'
 ```
+
+## When the account is being played on another computer
+
+The observer's Steam account is also used to play other games. While it's in a game somewhere
+else, a launch on the VM gets Steam's "You are logged in on another computer already playing"
+prompt. The supervisor never clicks Continue, because that would end the other session.
+Instead:
+
+- It logs `account_in_use`.
+- It hands the visit back to the backend as our own failure, not the server's.
+- It restarts Steam to clear the prompt, then logs `account_in_use_paused` and takes no visits.
+- Every 10 minutes it tries one launch. This only shows the prompt on the VM.
+- Once a launch goes through, it logs `account_free` and visits resume on their own.
+
+Nothing needs doing by hand. Setting `MEOWY_OBSERVER_CONFIRM=1` brings back the old click-through.
+That only works without a game user, because game-ctl starts the game's side with a fresh
+environment.
 
 ## Moving a VM from before the split (one `observer` user with sudo)
 
