@@ -110,6 +110,11 @@ namespace lua_profile
 		bool g_closeWrapped = false;
 
 		std::atomic<bool> g_armed{ false };
+		// The thread that armed it (the game's main thread, from the loading
+		// screen's join start). Poke is called from process-wide CreateFile IAT
+		// hooks, so any thread can reach it; only this one may touch the Lua
+		// state (lua_gc, lua_pcall and the profiler are not thread-safe).
+		std::atomic<DWORD> g_armThread{ 0 };
 		lua_State* g_state = nullptr;  // the state being profiled (main thread)
 		void* g_iface = nullptr;
 
@@ -226,6 +231,17 @@ namespace lua_profile
 			if (g_closeWrapped)
 				return true;
 			void** vtable = *static_cast<void***>(g_shared);
+			// Slot 5 must still be lua_shared's own CloseLuaInterface: if the layout
+			// changed in a game update, or someone else wrapped it, leave it alone.
+			// The vtable itself lives in lua_shared's image too.
+			const HMODULE shared = GetModuleHandleW(L"lua_shared.dll");
+			HMODULE owner = nullptr;
+			if (!shared
+				|| !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+					reinterpret_cast<LPCWSTR>(vtable), &owner) || owner != shared
+				|| !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+					reinterpret_cast<LPCWSTR>(vtable[5]), &owner) || owner != shared)
+				return false;
 			DWORD old = 0;
 			if (!VirtualProtect(&vtable[5], sizeof(void*), PAGE_READWRITE, &old))
 				return false;
@@ -247,6 +263,7 @@ namespace lua_profile
 			return;
 		if (!Resolve() || !WrapClose())
 			return;
+		g_armThread.store(GetCurrentThreadId(), std::memory_order_relaxed);
 		g_armed = true;
 	}
 
@@ -262,7 +279,10 @@ namespace lua_profile
 
 	void Poke()
 	{
-		if (!g_armed.load(std::memory_order_relaxed))
+		if (!g_armed.load(std::memory_order_acquire))
+			return;
+		// File opens from loader, audio and Steam threads land here too.
+		if (GetCurrentThreadId() != g_armThread.load(std::memory_order_relaxed))
 			return;
 		void** vtable = *static_cast<void***>(g_shared);
 		void* iface = reinterpret_cast<GetFn>(vtable[6])(g_shared, 0);
@@ -273,7 +293,9 @@ namespace lua_profile
 		// once it is (as module.cpp checks it too).
 		if (!state || reinterpret_cast<void*>(state->luabase) != iface)
 			return;
-		g_armed = false;
+		// Exactly once per arming, even if a second call slips in.
+		if (!g_armed.exchange(false))
+			return;
 		g_iface = iface;
 		g_state = state;
 		if (g_profiling)

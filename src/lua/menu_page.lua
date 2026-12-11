@@ -932,7 +932,8 @@ local handlers = {
 }
 
 -- Values are short, but for these: a password, an address to find, the browser's settings.
-local LONG_VALUES = { browse_pass = 90, browse_find = 64, browse_prefs = 600, browse_hidden = 8000, browse_presets = 2400 }
+-- (A map name: up to 64, which Home.mapSearchURL checks is a map name.)
+local LONG_VALUES = { browse_pass = 90, browse_find = 64, browse_prefs = 600, browse_hidden = 8000, browse_presets = 2400, browse_map_search = 64 }
 
 -- Player-count history (BrowseLogic.parseHistory): fetched with the index's
 -- setting, the whole body at most every HISTORY_EVERY seconds and only once a
@@ -1012,7 +1013,8 @@ end
 
 local function post(kind, value)
 	if not menuPage.ours then return end   -- only while our home shows
-	if not isstring(kind) or #kind > 16 then return end
+	-- 24: the longest kind, browse_map_search, is 17 (at 16 its button did nothing).
+	if not isstring(kind) or #kind > 24 then return end
 	local h = handlers[kind]
 	if not h then return end
 	if value ~= nil and not isnumber(value) and not (isstring(value) and #value <= (LONG_VALUES[kind] or 16)) then return end

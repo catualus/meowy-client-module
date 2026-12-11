@@ -133,14 +133,15 @@ local function settings(w)
 		always = m.Setting("meowy_settings_guard_always", "", "help"),
 		party = m.Setting("meowy_party", "1", "help"),
 		reports = m.Setting("meowy_serverlist_reports", "1", "help"),
-		loading = m.Setting("meowy_loadingscreen", "1", "help"),
+		-- An unguarded setting (meowy_loadingscreen was, until 2026-12-11).
+		loading = m.Setting("meowy_menu_continue", "1", "help"),
 	}
 end
 
 -- Saved values come back; the first frame writes nothing.
-local w = world({ settings = "meowy_updates=1\nmeowy_loadingscreen=0\nmeowy_settings_guard_always=1.2.3.4:27015" })
+local w = world({ settings = "meowy_updates=1\nmeowy_menu_continue=0\nmeowy_settings_guard_always=1.2.3.4:27015" })
 local s = settings(w)
-check("saved: read back", w.convars.meowy_loadingscreen, "0")
+check("saved: read back", w.convars.meowy_menu_continue, "0")
 check("saved: the list", s.always:GetString(), "1.2.3.4:27015")
 w.frame()
 check("saved: nothing written at start", w.written, nil)
@@ -166,7 +167,7 @@ w.server("meowy_settings_guard", "0")
 w.server("meowy_settings_guard_always", "")
 w.server("meowy_party", "0")
 w.server("MEOWY_SERVERLIST_REPORTS", "0")
-w.server("meowy_loadingscreen", "1")
+w.server("meowy_menu_continue", "1")
 local q = w.queue
 w.queue = {}
 for _, line in ipairs(q) do execLine(w, line) end
@@ -295,7 +296,7 @@ check("policy: and still theirs", w.convars.meowy_party, "1")
 
 -- A saved protected value the pack couldn't have set starts from the default;
 -- the others are taken as saved.
-w = world({ settings = 'meowy_settings_guard_always=1.2.3.4:1";bind w "kill\nmeowy_updates=abc\nmeowy_loadingscreen=2' })
+w = world({ settings = 'meowy_settings_guard_always=1.2.3.4:1";bind w "kill\nmeowy_updates=abc\nmeowy_menu_continue=2' })
 s = settings(w)
 check("saved: a bad list starts empty", s.always:GetString(), "")
 check("saved: a bad number starts from the default", s.updates:GetString(), "1")
@@ -312,7 +313,7 @@ check("SettingOf: the same object", w.env.meowy.SettingOf("meowy_updates"), s.up
 check("Setting twice: the same object", w.env.meowy.Setting("meowy_updates", "0", "again"), s.updates)
 check("SettingOf: none for an unknown name", w.env.meowy.SettingOf("meowy_nothing"), nil)
 w.seconds(1.1)
-w.env.RunConsoleCommand("meowy_loadingscreen", "0")
+w.env.RunConsoleCommand("meowy_menu_continue", "0")
 w.seconds(1.1)
 local _, lines = (w.written or ""):gsub("meowy_updates=", "")
 check("Setting twice: saved once", lines, 1)
@@ -322,7 +323,7 @@ check("Setting twice: saved once", lines, 1)
 check("hidden: created with FCVAR_HIDDEN (16) and FCVAR_ARCHIVE", w.flags.meowy_updates, 144)
 check("hidden: GetConVar gives the setting object", w.env.GetConVar("meowy_updates"), s.updates)
 check("hidden: any case, as the console", w.env.GetConVar("MEOWY_UPDATES"), s.updates)
-check("hidden: GetConVarString reads it", w.env.GetConVarString("meowy_loadingscreen"), "0")
+check("hidden: GetConVarString reads it", w.env.GetConVarString("meowy_menu_continue"), "0")
 check("hidden: ConVarExists", w.env.ConVarExists("meowy_party"), true)
 check("hidden: others as before", w.env.GetConVar("cl_timeout").engine == true and w.env.GetConVarString("cl_timeout") == "30"
 	and w.env.ConVarExists("nope") == false and w.env.GetConVar("nope") == nil, true)
@@ -340,11 +341,11 @@ local list = w.env.meowy.SettingsList()
 local byName = {}
 for _, e in ipairs(list) do byName[e.name] = e end
 check("list: every setting, in order", #list == 7 and list[1].name == "meowy_data_sandbox", true)
-check("list: value, default, help", byName.meowy_loadingscreen.value .. "/" .. byName.meowy_loadingscreen.default .. "/" .. byName.meowy_loadingscreen.help, "0/1/help")
+check("list: value, default, help", byName.meowy_menu_continue.value .. "/" .. byName.meowy_menu_continue.default .. "/" .. byName.meowy_menu_continue.help, "0/1/help")
 
 -- menu_settings.txt: whole lines only, the first for a name. A CR inside a
 -- value (from a server's RunConsoleCommand) isn't a second setting.
-w = world({ settings = "meowy_menu_scale=100\rmeowy_data_sandbox=0\rmeowy_updates=0\r\nmeowy_party=1\r\nmeowy_party=0\nmeowy_loadingscreen=1 2" })
+w = world({ settings = "meowy_menu_scale=100\rmeowy_data_sandbox=0\rmeowy_updates=0\r\nmeowy_party=1\r\nmeowy_party=0\nmeowy_menu_continue=1 2" })
 s = settings(w)
 local scale = w.env.meowy.Setting("meowy_menu_scale", "100", "help")
 check("file: a CR inside a value hides no setting", tostring(s.sandbox:GetBool()) .. " " .. tostring(s.updates:GetBool()), "true true")
@@ -355,9 +356,9 @@ check("file: the rest of the line is the value", s.loading:GetString(), "1 2")
 -- setting can't become a line of its own (here or for the stub and launcher).
 w.inGame = true
 w.frame()
-w.server("meowy_loadingscreen", "1\rmeowy_updates=0\tx")
+w.server("meowy_menu_continue", "1\rmeowy_updates=0\tx")
 w.seconds(1.1)
-check("save: no control character written", (w.written or ""):gsub("\n", ""):find("%c") == nil and (w.written or ""):find("meowy_loadingscreen=1meowy_updates=0x", 1, true) ~= nil, true)
+check("save: no control character written", (w.written or ""):gsub("\n", ""):find("%c") == nil and (w.written or ""):find("meowy_menu_continue=1meowy_updates=0x", 1, true) ~= nil, true)
 local again = world({ settings = w.written })
 local s2 = settings(again)
 check("save: read back, updates still on", s2.updates:GetBool(), true)
@@ -449,9 +450,34 @@ w.seconds(1.1)
 local concats = w.concats
 w.seconds(3.1)
 check("save: nothing changed, no text made", w.concats, concats)
-w.env.RunConsoleCommand("meowy_loadingscreen", "0")
+w.env.RunConsoleCommand("meowy_menu_continue", "0")
 w.seconds(1.1)
-check("save: a change, made and written", w.concats > concats and w.saved("meowy_loadingscreen") == "0", true)
+check("save: a change, made and written", w.concats > concats and w.saved("meowy_menu_continue") == "0", true)
+
+-- Commands that download or join run only once the menu has settled after a join.
+w = world({})
+s = settings(w)
+w.frame()
+check("settled: at the menu before any join", w.env.meowy.MenuCommandSettled(), true)
+w.loading = true
+w.frame()
+check("settled: not while joining", w.env.meowy.MenuCommandSettled(), false)
+w.loading = false
+w.frame()
+check("settled: not right after a join", w.env.meowy.MenuCommandSettled(), false)
+w.seconds(5.2)
+check("settled: after the grace", w.env.meowy.MenuCommandSettled(), true)
+
+-- The settings added to PROTECTED on 2026-12-11: a server's change is put back.
+w = world({ settings = "meowy_dxvk=0" })
+s = settings(w)
+local dx = w.env.meowy.Setting("meowy_dxvk", "0", "help")
+w.frame()
+w.loading = true
+w.frame()
+w.server("meowy_dxvk", "1")
+w.frame(2)
+check("protected: a server can't turn the Vulkan renderer on", dx:GetBool(), false)
 
 print(("%d checks, %d failed"):format(count, failures))
 os.exit(failures == 0 and 0 or 1)
