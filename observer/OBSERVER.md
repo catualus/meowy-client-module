@@ -94,18 +94,30 @@ account is playing and keeps only the two counts. The IDs aren't stored or logge
 No names, chat or positions leave the observer's machine. While a visit runs, the console log,
 which holds the `status` tables, stays on that machine, and it is cleared before the next visit.
 
-A visit labels the server in one of three ways:
+A visit labels the server in one of four ways:
 - **Verified** only on positive evidence. The visit must check most of the listed players and
   see at least half of them doing something. The label lasts 48 hours.
 - **Checked**, with no badge, when the visit found nothing wrong but couldn't confirm the count.
-- **Fake** only on clear evidence. Examples:
-  - The server lists more players than are connected.
-  - SteamIDs that no real client can have.
-  - The public count drops while the observer is in and comes back after it leaves.
-  - A block of at least 6 players, and at least 30% of those it could judge, idle on a flat ping
-    that never moved.
-  - Standing still for ten minutes, but only together with another sign, such as a large group
-    that joined together long after the server's other players.
+- **Suspicious**, with the reasons and no player count, when there is one kind of evidence of a
+  fake count, or only what public data shows.
+- **Fake** only when a visit finds two different kinds of evidence. One kind alone can have an
+  innocent cause, like a restart, slow Steam sign-ins, or a shared account. The kinds are:
+  - **Count:** the server lists more players than are connected, or its public count drops
+    while the observer is in and comes back after it leaves.
+  - **SteamIDs:** duplicate or invalid SteamIDs that no real client has.
+  - **Steam presence:** a block of connected accounts that Steam shows playing something else.
+  - **Behaviour:** a block of at least 6 players, and at least 30% of those it could judge, idle
+    on a flat ping that never moved. Or most players in view standing still for ten minutes,
+    together with a large group that joined long after the server's other players.
+  - **Public data:** what the regular crawl of the server list and queries found.
+
+  Standing still alone never counts.
+
+Every label change is kept with the counts it rested on. A server's owner can appeal a label on
+[meowynetwork.com/observer](https://meowynetwork.com/observer), with the same proof as opting out
+(below). The label then shows that an appeal is open, the observer visits again, and a person
+reads the appeal next to the evidence. If the label is overturned, everything measured before
+then is cleared. Meowy Network's own servers are judged the same way as everyone else's.
 
 What the observer measures is in this repository's `observer/`; the thresholds are in Meowy
 Network's website backend.
