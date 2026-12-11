@@ -8,7 +8,10 @@
 // at the spawn about +13% average fps and +10% 1% low; in a 10-minute camera
 // flythrough 269 vs 214 fps average, 1% low 82 vs 73, 0.1% low 46 vs 35, and
 // 0 frames over 50 ms against 5. A singleplayer bench on the same PC (2026-11-02)
-// had it slower, so it stays a choice the player makes, not a default.
+// had it slower, so it stays a choice the player makes, not a default. After
+// the December update (build 27128702), 2026-12-11, same PC and server, 60 s at
+// the spawn: DXVK 238 fps / 1% low 137 against Direct3D 9's 270 / 159, about
+// 12% slower.
 //
 // How: the game loads d3d9.dll from its DLLs' folder (GarrysMod\bin\win64, where
 // the 64-bit gmod.exe was until the 2026-12 update moved the exe to

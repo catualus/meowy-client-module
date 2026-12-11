@@ -9,6 +9,8 @@
 
 - **Join speed-ups back on after Garry's Mod's December update.** The update rebuilt the game, and five of the pack's join speed-ups turned themselves off: fast file checks, fast Lua lookup, fast file.Find, the pak cache and fast Workshop items. They work again on the new build and on the one before, in 64-bit and 32-bit. On our server, on the PC we tested, a join took 20 s with them instead of 52 s without, and a rejoin took 12 s. Fast file checks now finds the function it hooks by what it does instead of by its place, so small shifts in future builds won't turn it off.
 
+- **The Vulkan renderer is slower on Garry's Mod's December update, on the PC we tested.** 1.11.0 said it ran about 25% faster on our server. Since the update, the same PC on the same server ran about 12% slower with it (238 fps against 270, 1% low 137 against 159). It stays off by default; its description in Meowy settings now says this. If you turned it on, compare on your own PC with `meowy_bench`.
+
 - **Joins skip files a server never delivers.** Some servers list files for download that their download host doesn't have, and every join asked for each of them again and waited: on one server, 152 such files cost 15 seconds of every join. Once a file has failed to arrive on two joins in a row, the pack lets the game skip it on that server; every tenth join it's asked for again, in case the server was fixed. Nothing is written to your game's folders (Meowy settings → Performance, meowy_skip_missing_downloads).
 
 **New in 1.11.0:** smoother play and faster joins, on by default, and a Vulkan renderer to try.
