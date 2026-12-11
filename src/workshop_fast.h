@@ -26,16 +26,30 @@
 // "Workshop items" 364 ms instead of 1,063 ms on average, every time; in game
 // ~0.5 s sooner (11.25 s vs 11.78 s over the 8 pairs; whole joins are noisy).
 //
-// The fields read (remaining count, current item, queue size, request handle)
-// and the two table entries are those of the client.dll build this was read
-// from: it only goes in when both entries are exactly the expected functions
-// (CServerAddons slot 1 and CWorkshopDownloader slot 1 at their known places).
-// Another build: Install says so and changes nothing.
+// It finds CServerAddons' table by its RTTI name (no build pin), and goes in
+// only when slot 1's code still uses every field read here, at the same offsets,
+// the way it did when this was written: ThinkLooksRight. Seen on three client.dll
+// builds (2026-12-03, the 2026-12-11 public build and that day's dev build),
+// compiled with different registers. Anything else: Install says so and
+// changes nothing.
 
+#include <cstddef>
 #include <string>
 
 namespace workshop_fast
 {
+	namespace detail
+	{
+		// `fn`: the first `size` bytes of CServerAddons::Think (at least 0x80).
+		// True when it reads the details-pending count [rcx+28h], the remaining
+		// count [rcx+5Ch] and the request handle [rcx+88h] in its first 0x80
+		// bytes, and further on takes the current downloader's address
+		// (lea r64,[rcx+60h]) followed within 32 bytes by a read of the queue's
+		// size (mov r64,[rcx+50h]): "no current item: take the next from the
+		// queue". Any register; the base must be rcx (`this`, untouched).
+		bool ThinkLooksRight(const unsigned char* fn, size_t size);
+	}
+
 	// Main thread. Puts the entry in (it stays for the session: on/off only
 	// changes whether the extra calls happen). False and why if this isn't the
 	// expected build.

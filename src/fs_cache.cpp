@@ -1049,16 +1049,15 @@ namespace
 	// --- The hook ------------------------------------------------------------------
 #ifdef _WIN64
 	using FopenFn = void* (*)(void*, const char*, const char*, uintptr_t, int64_t*);
-	const uint8_t kRbCheck[] = { 0x80, 0x3B, 0x72, 0x75 };   // cmp byte [rbx],'r'; jne
-	const uint8_t kRbCheck2[] = { 0x80, 0x7B, 0x01, 0x62 };  // cmp byte [rbx+1],'b'
-	constexpr size_t kRbAt = 0x9F;
 #else
 	using FopenFn = void*(__thiscall*)(void*, const char*, const char*, uintptr_t, int64_t*);
-	const uint8_t kRbCheck[] = { 0x80, 0x3E, 0x72, 0x75 };   // cmp byte [esi],'r'; jne
-	const uint8_t kRbCheck2[] = { 0x80, 0x7E, 0x01, 0x62 };  // cmp byte [esi+1],'b'
-	constexpr size_t kRbAt = 0x7C;
 #endif
-	constexpr int kFopenSlot = 129;
+	// FS_fopen is the one CFileSystem_Stdio slot whose own code tests its
+	// options for "rb" (detail::RbCheckAt). Its slot and that test's place move
+	// between builds: slot 129 at +0x9F (x64) / +0x7C (x86) until the 2026-12
+	// update, slot 125 at +0x87 / +0x7C since. So the slot is found, not fixed.
+	constexpr size_t kFopenScan = 0x200;   // how far into each slot's code the test is looked for
+	int g_fopenSlot = -1;
 
 	FopenFn g_fopen = nullptr;
 	void* g_object = nullptr;
@@ -1414,6 +1413,32 @@ namespace fs_cache
 			return false;
 #endif
 		}
+
+		long RbCheckAt(const uint8_t* code, size_t size)
+		{
+			for (size_t i = 0; i + 4 <= size; ++i)
+			{
+				// The function ends first: padding after it belongs to the next one.
+				if (code[i] == 0xCC && i + 1 < size && code[i + 1] == 0xCC)
+					return -1;
+				// cmp byte [reg],'r': 80 /7 with mod 00, not [rsp+...] (SIB) or [rip+...].
+				const uint8_t modrm = code[i + 1];
+				if (code[i] != 0x80 || (modrm & 0xF8) != 0x38 || code[i + 2] != 0x72)
+					continue;
+				const uint8_t rm = modrm & 7;
+				if (rm == 4 || rm == 5)
+					continue;
+				// The same register as cmp byte [reg+1],'b' a few bytes on. (A REX
+				// prefix can't be told from the byte before by itself, so r8-r15 aren't
+				// told from rax-rdi; Install also wants the test in one slot only.)
+				for (size_t j = i + 3; j < i + 24 && j + 4 <= size; ++j)
+				{
+					if (code[j] == 0x80 && code[j + 1] == (0x78 | rm) && code[j + 2] == 0x01 && code[j + 3] == 0x62)
+						return static_cast<long>(i);
+				}
+			}
+			return -1;
+		}
 	}
 
 	bool Install(std::string& why)
@@ -1466,18 +1491,30 @@ namespace fs_cache
 		size_t slots = 0;
 		while (slots < 512 && inText(vtable[slots]))
 			++slots;
-		if (slots <= kFopenSlot)
+		// FS_fopen: the one slot whose own code tests for "rb". Slots that share
+		// a function are one function.
+		int found = -1;
+		int count = 0;
+		for (size_t s = 0; s < slots; ++s)
 		{
-			why = "the file system's vtable is too short";
+			const auto* code = static_cast<const uint8_t*>(vtable[s]);
+			if (found >= 0 && vtable[s] == vtable[found])
+				continue;
+			const size_t avail = static_cast<size_t>(text + textSize - code);
+			if (detail::RbCheckAt(code, avail < kFopenScan ? avail : kFopenScan) >= 0)
+			{
+				if (found < 0)
+					found = static_cast<int>(s);
+				++count;
+			}
+		}
+		if (count != 1)
+		{
+			why = count == 0 ? "FS_fopen wasn't found in the file system's vtable (different GMod build)"
+			                 : "more than one slot of the file system's vtable looks like FS_fopen";
 			return false;
 		}
-		auto* fopen = static_cast<const uint8_t*>(vtable[kFopenSlot]);
-		if (!InModule(fs, fopen + kRbAt, 9) || std::memcmp(fopen + kRbAt, kRbCheck, 4) != 0 ||
-			std::memcmp(fopen + kRbAt + 5, kRbCheck2, 4) != 0)
-		{
-			why = "slot 129 isn't FS_fopen (different GMod build)";
-			return false;
-		}
+		g_fopenSlot = found;
 
 		// The copy: the locator, then every slot, FS_fopen's replaced. Never
 		// freed: another thread may still be reading through it.
@@ -1489,8 +1526,8 @@ namespace fs_cache
 		}
 		g_copy[0] = vtable[-1];
 		std::memcpy(g_copy + 1, vtable, slots * sizeof(void*));
-		g_fopen = reinterpret_cast<FopenFn>(vtable[kFopenSlot]);
-		g_copy[1 + kFopenSlot] = reinterpret_cast<void*>(&HookFopen);
+		g_fopen = reinterpret_cast<FopenFn>(vtable[g_fopenSlot]);
+		g_copy[1 + g_fopenSlot] = reinterpret_cast<void*>(&HookFopen);
 		DWORD old;
 		VirtualProtect(g_copy, (slots + 1) * sizeof(void*), PAGE_READONLY, &old);
 		g_object = object;

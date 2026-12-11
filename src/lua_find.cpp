@@ -50,9 +50,37 @@ namespace
 	// entry that can pass the wildcard test, then goes to "top" with i set as
 	// the loop would have it, or to "exit1" with i = the count, or runs the
 	// replaced instructions (the game's own loop).
+	//
+	// The 2026-12 update (build 27128702) compiled it differently, so each
+	// bitness has two variants, tried in turn; exactly one must match, once:
+	//   x86-64: the data pack moved to [rbp+disp32], i = 0 is "xor ebx,ebx",
+	//           the nop before "top" is gone, exit1 sets r15 instead of r12,
+	//           and the wildcard test's entry string is at [rsp+e].
+	//   x86:    the start loads the table holder itself ("mov ebx,[ebp+h]",
+	//           replaced with the rest; before, ebx already held it), stores
+	//           i = 0 before reading the table, has no nop before "top", and
+	//           there is no exit1 instruction: the step falls into exit2.
 	constexpr int WILD = -1;
+	constexpr size_t kNone = static_cast<size_t>(-1);
+
+	// One compile of the loop: where each site's operands are, and how long
+	// each part is. A holder offset of kNone: that site doesn't load it.
+	struct Variant
+	{
+		const char* name;
+		const int* start; size_t startLen;
+		size_t startHolderAt; bool startHolder32;
+		size_t startCounterAt, startJleAt, startKept, top;
+		const int* step; size_t stepLen;
+		size_t stepHolderAt, stepCounterAt, stepCounter2At, stepHolder2At; bool stepHolder32;
+		size_t stepJlAt, stepKept;
+		const uint8_t* exit1; size_t exit1Sig, exit1Len;   // exit1's first bytes (exit1Sig of them) and its length
+	};
+	// The longest a site may be: the bytes kept to put back.
+	constexpr size_t kMaxSite = 48;
 #if defined(_WIN64)
-	const int kStart[] = {
+	// GMod 2026.11.04 builds.
+	const int kStartA[] = {
 		0x4C, 0x8B, 0x75, WILD,                  // mov  r14,[rbp+h]
 		0x41, 0x8B, 0xDF,                        // mov  ebx,r15d
 		0x89, 0x5C, 0x24, WILD,                  // mov  [rsp+c],ebx
@@ -67,8 +95,7 @@ namespace
 		0x48, 0x8B, 0x01,                        // mov  rax,[rcx]
 		0xFF, 0x50, 0x48,                        // call [rax+48h]   GetString(i)
 	};
-	constexpr size_t kStartHolderAt = 3, kStartCounterAt = 10, kStartJleAt = 23, kStartKept = 23, kTop = 31;
-	const int kStep[] = {
+	const int kStepA[] = {
 		0x48, 0x8B, 0x45, WILD,                  // mov  rax,[rbp+h]
 		0xFF, 0x44, 0x24, WILD,                  // inc  dword [rsp+c]
 		0x48, 0x8B, 0x48, 0x08,                  // mov  rcx,[rax+8]
@@ -79,12 +106,46 @@ namespace
 		0x3B, 0xD8,                              // cmp  ebx,eax
 		0x0F, 0x8C, WILD, WILD, WILD, WILD,      // jl   top
 	};
-	constexpr size_t kStepHolderAt = 3, kStepCounterAt = 7, kStepCounter2At = 21, kStepHolder2At = 25, kStepJlAt = 28, kStepKept = 28;
-	const uint8_t kExit1[] = { 0x49, 0xBC };    // exit1: mov r12,imm64 (10 bytes), then exit2
-	constexpr size_t kExit1Len = 10;
-	// The wildcard test in the loop: lea rdx,[rbp+entry]; lea rcx,[rbp+pattern]; call wrapper; test al,al
-	const int kTest[] = { 0x48, 0x8D, 0x55, WILD, 0x48, 0x8D, 0x4D, WILD, 0xE8, WILD, WILD, WILD, WILD, 0x84, 0xC0 };
-	constexpr size_t kTestPatternAt = 7, kTestCallAt = 8;
+	const uint8_t kExit1A[] = { 0x49, 0xBC };   // exit1: mov r12,imm64 (10 bytes), then exit2
+	// GMod 2026.12 (build 27128702).
+	const int kStartB[] = {
+		0x4C, 0x8B, 0xB5, WILD, WILD, WILD, WILD, // mov  r14,[rbp+h32]
+		0x33, 0xDB,                              // xor  ebx,ebx
+		0x89, 0x5C, 0x24, WILD,                  // mov  [rsp+c],ebx
+		0x49, 0x8B, 0x4E, 0x08,                  // mov  rcx,[r14+8]
+		0x48, 0x8B, 0x01,                        // mov  rax,[rcx]
+		0xFF, 0x50, 0x18,                        // call [rax+18h]
+		0x85, 0xC0,                              // test eax,eax
+		0x0F, 0x8E, WILD, WILD, WILD, WILD,      // jle  exit2
+		0x49, 0x8B, 0x4E, 0x08,                  // top: mov rcx,[r14+8]
+		0x8B, 0xD3,                              // mov  edx,ebx
+		0x48, 0x8B, 0x01,                        // mov  rax,[rcx]
+		0xFF, 0x50, 0x48,                        // call [rax+48h]   GetString(i)
+	};
+	const int kStepB[] = {
+		0x48, 0x8B, 0x85, WILD, WILD, WILD, WILD, // mov  rax,[rbp+h32]
+		0xFF, 0x44, 0x24, WILD,                  // inc  dword [rsp+c]
+		0x48, 0x8B, 0x48, 0x08,                  // mov  rcx,[rax+8]
+		0x48, 0x8B, 0x01,                        // mov  rax,[rcx]
+		0xFF, 0x50, 0x18,                        // call [rax+18h]
+		0x8B, 0x5C, 0x24, WILD,                  // mov  ebx,[rsp+c]
+		0x4C, 0x8B, 0xB5, WILD, WILD, WILD, WILD, // mov  r14,[rbp+h32]
+		0x3B, 0xD8,                              // cmp  ebx,eax
+		0x0F, 0x8C, WILD, WILD, WILD, WILD,      // jl   top
+	};
+	const uint8_t kExit1B[] = { 0x49, 0xBF };   // exit1: mov r15,imm64 (10 bytes), then exit2
+	const Variant kVariants[] = {
+		{ "2026.11", kStartA, sizeof(kStartA) / sizeof(int), 3, false, 10, 23, 23, 31,
+			kStepA, sizeof(kStepA) / sizeof(int), 3, 7, 21, 25, false, 28, 28, kExit1A, 2, 10 },
+		{ "2026.12", kStartB, sizeof(kStartB) / sizeof(int), 3, true, 12, 25, 25, 31,
+			kStepB, sizeof(kStepB) / sizeof(int), 3, 10, 24, 28, true, 34, 34, kExit1B, 2, 10 },
+	};
+	// The wildcard test in the loop: lea rdx,[entry]; lea rcx,[rbp+pattern]; call wrapper; test al,al.
+	// The entry string is [rbp+e] (2026.11) or [rsp+e] (2026.12).
+	struct TestForm { const int* bytes; size_t len, patternAt, callAt; };
+	const int kTestA[] = { 0x48, 0x8D, 0x55, WILD, 0x48, 0x8D, 0x4D, WILD, 0xE8, WILD, WILD, WILD, WILD, 0x84, 0xC0 };
+	const int kTestB[] = { 0x48, 0x8D, 0x54, 0x24, WILD, 0x48, 0x8D, 0x4D, WILD, 0xE8, WILD, WILD, WILD, WILD, 0x84, 0xC0 };
+	const TestForm kTests[] = { { kTestA, sizeof(kTestA) / sizeof(int), 7, 8 }, { kTestB, sizeof(kTestB) / sizeof(int), 8, 9 } };
 	// The wrapper: both std::strings to char pointers, then the matcher.
 	const uint8_t kWrapper[] = {
 		0x48, 0x83, 0x7A, 0x18, 0x10, 0x72, 0x03, 0x48, 0x8B, 0x12,
@@ -104,7 +165,8 @@ namespace
 	};
 	constexpr size_t kCap = 0x18;               // std::string capacity offset
 #elif defined(_WIN32)
-	const int kStart[] = {
+	// GMod 2026.11.04 builds.
+	const int kStartA[] = {
 		0x8B, 0x4B, 0x04,                        // mov  ecx,[ebx+4]
 		0x33, 0xF6,                              // xor  esi,esi
 		0x89, 0x75, WILD,                        // mov  [ebp+c],esi
@@ -118,8 +180,23 @@ namespace
 		0x8B, 0x01,                              // mov  eax,[ecx]
 		0xFF, 0x50, 0x24,                        // call [eax+24h]   GetString(i)
 	};
-	constexpr size_t kStartCounterAt = 7, kStartJleAt = 15, kStartKept = 15, kTop = 23;
-	const int kStep[] = {
+	// GMod 2026.12 (build 27128702): the table holder is loaded right here.
+	const int kStartB[] = {
+		0x8B, 0x5D, WILD,                        // mov  ebx,[ebp+h]
+		0x33, 0xF6,                              // xor  esi,esi
+		0x89, 0x75, WILD,                        // mov  [ebp+c],esi
+		0x8B, 0x4B, 0x04,                        // mov  ecx,[ebx+4]
+		0x8B, 0x01,                              // mov  eax,[ecx]
+		0xFF, 0x50, 0x0C,                        // call [eax+0Ch]
+		0x85, 0xC0,                              // test eax,eax
+		0x0F, 0x8E, WILD, WILD, WILD, WILD,      // jle  exit2
+		0x8B, 0x4B, 0x04,                        // top: mov ecx,[ebx+4]
+		0x56,                                    // push esi
+		0x8B, 0x01,                              // mov  eax,[ecx]
+		0xFF, 0x50, 0x24,                        // call [eax+24h]   GetString(i)
+	};
+	// The step: the same in both.
+	const int kStepA[] = {
 		0x8B, 0x45, WILD,                        // mov  eax,[ebp+h]
 		0x8B, 0x75, WILD,                        // mov  esi,[ebp+c]
 		0x46,                                    // inc  esi
@@ -131,13 +208,19 @@ namespace
 		0x3B, 0xF0,                              // cmp  esi,eax
 		0x0F, 0x8C, WILD, WILD, WILD, WILD,      // jl   top
 	};
-	constexpr size_t kStepHolderAt = 2, kStepCounterAt = 5, kStepCounter2At = 9, kStepHolder2At = 20, kStepJlAt = 23, kStepKept = 23;
-	const uint8_t kExit1[] = { 0xBF };          // exit1: mov edi,imm32 (5 bytes), then exit2
-	constexpr size_t kExit1Len = 5;
+	const uint8_t kExit1A[] = { 0xBF };         // 2026.11: exit1 is mov edi,imm32 (5 bytes), then exit2
+	const Variant kVariants[] = {
+		{ "2026.11", kStartA, sizeof(kStartA) / sizeof(int), kNone, false, 7, 15, 15, 23,
+			kStepA, sizeof(kStepA) / sizeof(int), 2, 5, 9, 20, false, 23, 23, kExit1A, 1, 5 },
+		// 2026.12: no exit1 instruction, exit1 is exit2.
+		{ "2026.12", kStartB, sizeof(kStartB) / sizeof(int), 2, false, 7, 18, 18, 24,
+			kStepA, sizeof(kStepA) / sizeof(int), 2, 5, 9, 20, false, 23, 23, nullptr, 0, 0 },
+	};
 	// lea eax,[ebp+entry]; push eax; lea eax,[ebp+pattern]; push eax; call wrapper; add esp,8; test al,al
-	const int kTest[] = { 0x8D, 0x45, WILD, 0x50, 0x8D, 0x85, WILD, WILD, WILD, WILD, 0x50,
+	struct TestForm { const int* bytes; size_t len, patternAt, callAt; };
+	const int kTestA[] = { 0x8D, 0x45, WILD, 0x50, 0x8D, 0x85, WILD, WILD, WILD, WILD, 0x50,
 		0xE8, WILD, WILD, WILD, WILD, 0x83, 0xC4, 0x08, 0x84, 0xC0 };
-	constexpr size_t kTestPatternAt = 6, kTestCallAt = 11;
+	const TestForm kTests[] = { { kTestA, sizeof(kTestA) / sizeof(int), 6, 11 } };
 	const uint8_t kWrapper[] = {
 		0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x0C, 0x83, 0x78, 0x14, 0x10, 0x72, 0x02, 0x8B, 0x00,
 		0x8B, 0x4D, 0x08, 0x83, 0x79, 0x14, 0x10, 0x72, 0x02, 0x8B, 0x09,
@@ -157,13 +240,8 @@ namespace
 #endif
 
 #ifdef _WIN32
-	constexpr size_t kStartLen = sizeof(kStart) / sizeof(kStart[0]);
-	constexpr size_t kStepLen = sizeof(kStep) / sizeof(kStep[0]);
-	constexpr size_t kTestLen = sizeof(kTest) / sizeof(kTest[0]);
 	constexpr size_t kMatcherLen = sizeof(kMatcher) / sizeof(kMatcher[0]);
-	// Bytes replaced: the start through "nop" (up to top), and the whole step.
-	constexpr size_t kStartReplaced = kTop;
-	constexpr size_t kStepReplaced = kStepLen;
+	constexpr size_t kVariantCount = sizeof(kVariants) / sizeof(kVariants[0]);
 
 	int32_t Rel32(const uint8_t* p)
 	{
@@ -172,78 +250,93 @@ namespace
 		return v;
 	}
 
-	template <size_t N>
-	bool Matches(const uint8_t* p, const int (&pattern)[N])
+	bool Matches(const uint8_t* p, const int* pattern, size_t len)
 	{
-		for (size_t i = 0; i < N; ++i)
+		for (size_t i = 0; i < len; ++i)
 			if (pattern[i] != WILD && p[i] != static_cast<uint8_t>(pattern[i]))
 				return false;
 		return true;
 	}
 
+	// A displacement in a site: 8 or 32 bits, sign-extended.
+	int32_t Disp(const uint8_t* p, bool wide)
+	{
+		return wide ? Rel32(p) : static_cast<int8_t>(p[0]);
+	}
+
 	// The two sites and what the stubs need from them.
 	struct Sites
 	{
+		const Variant* v = nullptr;      // the compile they're from
 		size_t start = 0, step = 0;      // offsets in the code section
 		size_t top = 0, exit1 = 0, exit2 = 0;
 		int8_t counter = 0;              // [rsp+c] / [ebp+c]
-		int8_t holder = 0;               // [rbp+h] / [ebp+h]
+		int32_t holder = 0;              // [rbp+h] / [ebp+h]
 		int32_t pattern = 0;             // [rbp+p] / [ebp+p]: the pattern std::string
 	};
 
-	bool Decode(const uint8_t* text, size_t size, size_t start, size_t step, Sites& s, std::string& why)
+	bool Decode(const uint8_t* text, size_t size, const Variant& v, size_t start, size_t step, Sites& s, std::string& why)
 	{
+		if (v.top > kMaxSite || v.stepLen > kMaxSite || start + v.startLen > size || step + v.stepLen > size)
+		{
+			why = "the loop's sites don't fit";
+			return false;
+		}
 		const uint8_t* a = text + start;
 		const uint8_t* b = text + step;
+		s.v = &v;
 		s.start = start;
 		s.step = step;
-		s.top = start + kTop;
-		s.exit1 = step + kStepLen;
-		s.exit2 = s.exit1 + kExit1Len;
-		s.counter = static_cast<int8_t>(b[kStepCounterAt]);
-		s.holder = static_cast<int8_t>(b[kStepHolderAt]);
-		const size_t jle = start + kStartJleAt + 6 + Rel32(a + kStartJleAt + 2);
-		const size_t jl = step + kStepJlAt + 6 + Rel32(b + kStepJlAt + 2);
-#if defined(_WIN64)
-		if (static_cast<int8_t>(a[kStartHolderAt]) != s.holder)
+		s.top = start + v.top;
+		s.exit1 = step + v.stepLen;
+		s.exit2 = s.exit1 + v.exit1Len;
+		s.counter = static_cast<int8_t>(b[v.stepCounterAt]);
+		s.holder = Disp(b + v.stepHolderAt, v.stepHolder32);
+		const size_t jle = start + v.startJleAt + 6 + Rel32(a + v.startJleAt + 2);
+		const size_t jl = step + v.stepJlAt + 6 + Rel32(b + v.stepJlAt + 2);
+		if (v.startHolderAt != kNone && Disp(a + v.startHolderAt, v.startHolder32) != s.holder)
 		{
 			why = "the loop's start and step keep the data pack in different places";
 			return false;
 		}
-#endif
-		if (static_cast<int8_t>(a[kStartCounterAt]) != s.counter || static_cast<int8_t>(b[kStepCounter2At]) != s.counter ||
-			static_cast<int8_t>(b[kStepHolder2At]) != s.holder)
+		if (static_cast<int8_t>(a[v.startCounterAt]) != s.counter || static_cast<int8_t>(b[v.stepCounter2At]) != s.counter ||
+			Disp(b + v.stepHolder2At, v.stepHolder32) != s.holder)
 		{
 			why = "the loop's counter isn't kept in one place";
 			return false;
 		}
 		if (jl != s.top || jle != s.exit2 || s.exit2 >= size ||
-			std::memcmp(text + s.exit1, kExit1, sizeof(kExit1)) != 0)
+			(v.exit1Sig && std::memcmp(text + s.exit1, v.exit1, v.exit1Sig) != 0))
 		{
 			why = "the loop's start, step and exits don't agree";
 			return false;
 		}
-		// The wildcard test: the first one after "top".
+		// The wildcard test: the first one after "top", in any of its forms.
 		size_t test = 0;
-		for (size_t i = s.top; i + kTestLen <= s.step; ++i)
+		const TestForm* form = nullptr;
+		for (size_t i = s.top; !form && i < s.step; ++i)
 		{
-			if (Matches(text + i, kTest))
+			for (const TestForm& t : kTests)
 			{
-				test = i;
-				break;
+				if (i + t.len <= s.step && Matches(text + i, t.bytes, t.len))
+				{
+					test = i;
+					form = &t;
+					break;
+				}
 			}
 		}
-		if (!test)
+		if (!form)
 		{
 			why = "the loop's wildcard test wasn't found";
 			return false;
 		}
 #if defined(_WIN64)
-		s.pattern = static_cast<int8_t>(text[test + kTestPatternAt]);
+		s.pattern = static_cast<int8_t>(text[test + form->patternAt]);
 #else
-		s.pattern = Rel32(text + test + kTestPatternAt);
+		s.pattern = Rel32(text + test + form->patternAt);
 #endif
-		const long long wrapper = static_cast<long long>(test + kTestCallAt) + 5 + Rel32(text + test + kTestCallAt + 1);
+		const long long wrapper = static_cast<long long>(test + form->callAt) + 5 + Rel32(text + test + form->callAt + 1);
 		if (wrapper < 0 || static_cast<size_t>(wrapper) + sizeof(kWrapper) + 4 > size ||
 			std::memcmp(text + wrapper, kWrapper, sizeof(kWrapper)) != 0)
 		{
@@ -266,6 +359,52 @@ namespace
 			}
 		}
 		return true;
+	}
+
+	// The loop in a code section: exactly one compile's start found, exactly
+	// once, its step found exactly once shortly after, and everything they
+	// rely on agreeing (Decode). Anything else refuses.
+	bool Locate(const uint8_t* text, size_t size, Sites& s, std::string& why)
+	{
+		const Variant* found = nullptr;
+		size_t start = 0, step = 0;
+		for (size_t k = 0; k < kVariantCount; ++k)
+		{
+			const Variant& v = kVariants[k];
+			size_t starts = 0, steps = 0, a = 0, b = 0;
+			for (size_t i = 0; i < size; ++i)
+			{
+				if (i + v.startLen <= size && Matches(text + i, v.start, v.startLen)) { a = i; ++starts; }
+				if (i + v.stepLen <= size && Matches(text + i, v.step, v.stepLen)) { b = i; ++steps; }
+			}
+			if (starts == 0)
+				continue;   // not this compile (its step can be another's too)
+			if (found)
+			{
+				why = "the file.Find loop matches more than one known build";
+				return false;
+			}
+			if (starts != 1 || steps != 1)
+			{
+				why = steps == 0 ? "the file.Find loop's step wasn't found (different GMod build)"
+				                 : "the file.Find loop was found more than once";
+				return false;
+			}
+			found = &v;
+			start = a;
+			step = b;
+		}
+		if (!found)
+		{
+			why = "the file.Find loop wasn't found (different GMod build)";
+			return false;
+		}
+		if (step <= start || step - start > 0x4000)
+		{
+			why = "the loop's step isn't after its start";
+			return false;
+		}
+		return Decode(text, size, *found, start, step, s, why);
 	}
 
 	// --- The table: public Source SDK INetworkStringTable slots 3 and 9 ---------
@@ -313,8 +452,11 @@ namespace
 
 	uint8_t* g_startSite = nullptr;      // patched, or null
 	uint8_t* g_stepSite = nullptr;
-	uint8_t g_startOriginal[kStartReplaced];
-	uint8_t g_stepOriginal[kStepReplaced];
+	// The bytes replaced: the start up to "top", and the whole step (their
+	// lengths depend on the compile).
+	uint8_t g_startOriginal[kMaxSite];
+	uint8_t g_stepOriginal[kMaxSite];
+	size_t g_startReplaced = 0, g_stepReplaced = 0;
 	uint8_t* g_stub = nullptr;
 
 	bool InEngine(const void* p, size_t len)
@@ -518,6 +660,11 @@ namespace
 		c.Put({ 0x48, 0x83, 0xBD }); c.Imm<int32_t>(p + static_cast<int32_t>(kCap)); c.Put({ 0x10 }); // cmp qword [rbp+p+cap],10h
 		c.Put({ 0x48, 0x0F, 0x43, 0x95 }); c.Imm<int32_t>(p);               // cmovae rdx,[rbp+p]
 	}
+	// r14 = the data pack, from [rbp+h] (32-bit displacement: right for either compile).
+	void HolderToR14(Code& c, int32_t h)
+	{
+		c.Put({ 0x4C, 0x8B, 0xB5 }); c.Imm<int32_t>(h);                     // mov  r14,[rbp+h]
+	}
 	void CallNext(Code& c, uintptr_t nextAt)
 	{
 		c.Put({ 0x48, 0xB8 }); c.Imm<uint64_t>(nextAt);                     // mov  rax,Next
@@ -530,6 +677,11 @@ namespace
 		c.Put({ 0x83, 0xBD }); c.Imm<int32_t>(p + static_cast<int32_t>(kCap)); c.Put({ 0x10 }); // cmp dword [ebp+p+cap],10h
 		c.Put({ 0x0F, 0x43, 0x85 }); c.Imm<int32_t>(p);                      // cmovae eax,[ebp+p]
 	}
+	// ebx = the table holder, from [ebp+h].
+	void HolderToEbx(Code& c, int32_t h)
+	{
+		c.Put({ 0x8B, 0x9D }); c.Imm<int32_t>(h);                            // mov  ebx,[ebp+h]
+	}
 	void CallNext(Code& c, uintptr_t nextAt)
 	{
 		c.Put({ 0xB8 }); c.Imm<uint32_t>(static_cast<uint32_t>(nextAt));   // mov  eax,Next
@@ -541,11 +693,11 @@ namespace
 	// The stub the start jumps to.
 	std::vector<uint8_t> BuildStart(const uint8_t* text, uintptr_t textAt, const Sites& s, uintptr_t stubAt, uintptr_t nextAt)
 	{
-		const uint8_t c8 = static_cast<uint8_t>(s.counter), h8 = static_cast<uint8_t>(s.holder);
+		const uint8_t c8 = static_cast<uint8_t>(s.counter);
 		Code c;
 		c.at = stubAt;
 #ifdef _WIN64
-		c.Put({ 0x4C, 0x8B, 0x75, h8 });                     // mov  r14,[rbp+h]      the data pack
+		HolderToR14(c, s.holder);                            // mov  r14,[rbp+h]      the data pack
 		c.Put({ 0x49, 0x8B, 0x4E, 0x08 });                   // mov  rcx,[r14+8]      table
 		PatternToRdx(c, s.pattern);                          //      rdx = pattern
 		c.Put({ 0x41, 0xB8, 0xFF, 0xFF, 0xFF, 0xFF });       // mov  r8d,-1           after
@@ -563,12 +715,14 @@ namespace
 		c.Put({ 0x89, 0x5C, 0x24, c8 });                     // mov  [rsp+c],ebx
 		c.JmpTo(textAt + s.exit1);
 		c.Bind(toGame);                                      // game: the replaced instructions
-		c.PutBytes(text + s.start, kStartKept);              //      through "test eax,eax"
+		c.PutBytes(text + s.start, s.v->startKept);          //      through "test eax,eax"
 		c.Put({ 0x0F, 0x8E }); size_t toExit2 = c.Fixup();   // jle  exit2
 		c.JmpTo(textAt + s.top);
 		c.Bind(toExit2);
 		c.JmpTo(textAt + s.exit2);
 #else
+		if (s.v->startHolderAt != kNone)                     // the start loads the holder itself (2026.12)
+			HolderToEbx(c, s.holder);                        // mov  ebx,[ebp+h]
 		c.Put({ 0x8B, 0x4B, 0x04 });                         // mov  ecx,[ebx+4]      table
 		PatternToEax(c, s.pattern);                          //      eax = pattern
 		c.Put({ 0x6A, 0xFF });                               // push -1               after
@@ -585,10 +739,10 @@ namespace
 		c.Bind(toNone);                                      // none: i = count
 		c.Put({ 0x8B, 0xF2 });                               // mov  esi,edx
 		c.Put({ 0x89, 0x75, c8 });                           // mov  [ebp+c],esi
-		c.Put({ 0x8B, 0x5D, h8 });                           // mov  ebx,[ebp+h]      as the step leaves it
+		HolderToEbx(c, s.holder);                            // mov  ebx,[ebp+h]      as the step leaves it
 		c.JmpTo(textAt + s.exit1);
 		c.Bind(toGame);
-		c.PutBytes(text + s.start, kStartKept);              // the replaced instructions through "test eax,eax"
+		c.PutBytes(text + s.start, s.v->startKept);          // the replaced instructions through "test eax,eax"
 		c.Put({ 0x0F, 0x8E }); size_t toExit2 = c.Fixup();   // jle  exit2
 		c.JmpTo(textAt + s.top);
 		c.Bind(toExit2);
@@ -600,16 +754,16 @@ namespace
 	// The stub the step jumps to.
 	std::vector<uint8_t> BuildStep(const uint8_t* text, uintptr_t textAt, const Sites& s, uintptr_t stubAt, uintptr_t nextAt)
 	{
-		const uint8_t c8 = static_cast<uint8_t>(s.counter), h8 = static_cast<uint8_t>(s.holder);
+		const uint8_t c8 = static_cast<uint8_t>(s.counter);
 		Code c;
 		c.at = stubAt;
 #ifdef _WIN64
-		c.Put({ 0x4C, 0x8B, 0x75, h8 });                     // mov  r14,[rbp+h]
+		HolderToR14(c, s.holder);                            // mov  r14,[rbp+h]
 		c.Put({ 0x49, 0x8B, 0x4E, 0x08 });                   // mov  rcx,[r14+8]      table
 		PatternToRdx(c, s.pattern);
 		c.Put({ 0x44, 0x8B, 0x44, 0x24, c8 });               // mov  r8d,[rsp+c]      after = i
 		CallNext(c, nextAt);
-		c.Put({ 0x4C, 0x8B, 0x75, h8 });                     // mov  r14,[rbp+h]      as the step leaves it
+		HolderToR14(c, s.holder);                            // mov  r14,[rbp+h]      as the step leaves it
 		c.Put({ 0x83, 0xF8, 0xFE });                         // cmp  eax,-2
 		c.Put({ 0x0F, 0x84 }); size_t toGame = c.Fixup();    // je   game
 		c.Put({ 0x83, 0xF8, 0xFF });                         // cmp  eax,-1
@@ -623,20 +777,20 @@ namespace
 		c.Put({ 0x89, 0x5C, 0x24, c8 });                     // mov  [rsp+c],ebx
 		c.JmpTo(textAt + s.exit1);
 		c.Bind(toGame);
-		c.PutBytes(text + s.step, kStepKept);                // the replaced instructions through "cmp ebx,eax"
+		c.PutBytes(text + s.step, s.v->stepKept);            // the replaced instructions through "cmp ebx,eax"
 		c.Put({ 0x0F, 0x8C }); size_t toTop = c.Fixup();     // jl   top
 		c.JmpTo(textAt + s.exit1);
 		c.Bind(toTop);
 		c.JmpTo(textAt + s.top);
 #else
-		c.Put({ 0x8B, 0x5D, h8 });                           // mov  ebx,[ebp+h]
+		HolderToEbx(c, s.holder);                            // mov  ebx,[ebp+h]
 		c.Put({ 0x8B, 0x4B, 0x04 });                         // mov  ecx,[ebx+4]      table
 		PatternToEax(c, s.pattern);
 		c.Put({ 0xFF, 0x75, c8 });                           // push dword [ebp+c]    after = i
 		c.Put({ 0x50 });                                     // push eax
 		c.Put({ 0x51 });                                     // push ecx
 		CallNext(c, nextAt);
-		c.Put({ 0x8B, 0x5D, h8 });                           // mov  ebx,[ebp+h]      as the step leaves it
+		HolderToEbx(c, s.holder);                            // mov  ebx,[ebp+h]      as the step leaves it
 		c.Put({ 0x83, 0xF8, 0xFE });                         // cmp  eax,-2
 		c.Put({ 0x0F, 0x84 }); size_t toGame = c.Fixup();    // je   game
 		c.Put({ 0x83, 0xF8, 0xFF });                         // cmp  eax,-1
@@ -649,7 +803,7 @@ namespace
 		c.Put({ 0x89, 0x75, c8 });                           // mov  [ebp+c],esi
 		c.JmpTo(textAt + s.exit1);
 		c.Bind(toGame);
-		c.PutBytes(text + s.step, kStepKept);                // the replaced instructions through "cmp esi,eax"
+		c.PutBytes(text + s.step, s.v->stepKept);            // the replaced instructions through "cmp esi,eax"
 		c.Put({ 0x0F, 0x8C }); size_t toTop = c.Fixup();     // jl   top
 		c.JmpTo(textAt + s.exit1);
 		c.Bind(toTop);
@@ -820,29 +974,11 @@ namespace lua_find
 		long long FindSites(const uint8_t* text, size_t size, size_t& step, std::string& why)
 		{
 #ifdef _WIN32
-			long long start = -1, stepAt = -1;
-			int starts = 0, steps = 0;
-			for (size_t i = 0; i + kStartLen <= size; ++i)
-			{
-				if (Matches(text + i, kStart)) { start = static_cast<long long>(i); ++starts; }
-				if (i + kStepLen <= size && Matches(text + i, kStep)) { stepAt = static_cast<long long>(i); ++steps; }
-			}
-			if (starts != 1 || steps != 1)
-			{
-				why = starts == 0 || steps == 0 ? "the file.Find loop wasn't found (different GMod build)"
-				                                : "the file.Find loop was found more than once";
-				return -1;
-			}
-			if (stepAt <= start || stepAt - start > 0x4000)
-			{
-				why = "the loop's step isn't after its start";
-				return -1;
-			}
 			Sites s;
-			if (!Decode(text, size, static_cast<size_t>(start), static_cast<size_t>(stepAt), s, why))
+			if (!Locate(text, size, s, why))
 				return -1;
-			step = static_cast<size_t>(stepAt);
-			return start;
+			step = s.step;
+			return static_cast<long long>(s.start);
 #else
 			(void)text; (void)size; (void)step;
 			why = "Windows only";
@@ -856,7 +992,7 @@ namespace lua_find
 #ifdef _WIN32
 			Sites s;
 			std::string why;
-			if (!Decode(text, size, start, step, s, why))
+			if (!Locate(text, size, s, why) || s.start != start || s.step != step)
 				return {};
 			size_t stepStub = 0;
 			const std::vector<uint8_t> b = BuildStubs(text, textAt, s, stubAt, nextAt, stepStub);
@@ -889,12 +1025,8 @@ namespace lua_find
 			why = "engine.dll not found";
 			return false;
 		}
-		size_t step = 0;
-		const long long start = detail::FindSites(text, size, step, why);
-		if (start < 0)
-			return false;
 		Sites s;
-		if (!Decode(text, size, static_cast<size_t>(start), step, s, why))
+		if (!Locate(text, size, s, why))
 			return false;
 
 		if (!g_stub)
@@ -926,20 +1058,24 @@ namespace lua_find
 
 		uint8_t* startSite = text + s.start;
 		uint8_t* stepSite = text + s.step;
-		const std::vector<uint8_t> jStart = Jump(reinterpret_cast<uintptr_t>(startSite), reinterpret_cast<uintptr_t>(g_stub), kStartReplaced);
-		const std::vector<uint8_t> jStep = Jump(reinterpret_cast<uintptr_t>(stepSite), reinterpret_cast<uintptr_t>(g_stub) + stepStub, kStepReplaced);
-		std::memcpy(g_startOriginal, startSite, kStartReplaced);
-		std::memcpy(g_stepOriginal, stepSite, kStepReplaced);
+		// Bytes replaced: the start up to "top", and the whole step.
+		const size_t startReplaced = s.v->top, stepReplaced = s.v->stepLen;
+		const std::vector<uint8_t> jStart = Jump(reinterpret_cast<uintptr_t>(startSite), reinterpret_cast<uintptr_t>(g_stub), startReplaced);
+		const std::vector<uint8_t> jStep = Jump(reinterpret_cast<uintptr_t>(stepSite), reinterpret_cast<uintptr_t>(g_stub) + stepStub, stepReplaced);
+		std::memcpy(g_startOriginal, startSite, startReplaced);
+		std::memcpy(g_stepOriginal, stepSite, stepReplaced);
+		g_startReplaced = startReplaced;
+		g_stepReplaced = stepReplaced;
 		// The step first: until the start is patched, the game never reaches it
 		// through a stub, and its own start works with either step.
-		if (!WriteCode(stepSite, jStep.data(), kStepReplaced))
+		if (!WriteCode(stepSite, jStep.data(), stepReplaced))
 		{
 			why = "couldn't write the patch";
 			return false;
 		}
-		if (!WriteCode(startSite, jStart.data(), kStartReplaced))
+		if (!WriteCode(startSite, jStart.data(), startReplaced))
 		{
-			WriteCode(stepSite, g_stepOriginal, kStepReplaced);
+			WriteCode(stepSite, g_stepOriginal, stepReplaced);
 			why = "couldn't write the patch";
 			return false;
 		}
@@ -959,7 +1095,7 @@ namespace lua_find
 		std::lock_guard<std::mutex> lock(g_mutex);
 		if (!g_startSite)
 			return false;
-		if (!WriteCode(g_startSite, g_startOriginal, kStartReplaced) || !WriteCode(g_stepSite, g_stepOriginal, kStepReplaced))
+		if (!WriteCode(g_startSite, g_startOriginal, g_startReplaced) || !WriteCode(g_stepSite, g_stepOriginal, g_stepReplaced))
 			return false;
 		// The stubs stay allocated: tiny, and nothing can be running in them here
 		// (only the main thread runs the loop, and it's here).

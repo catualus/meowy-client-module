@@ -357,6 +357,7 @@ if(MEOWY_BUILD_TESTS AND WIN32)
 	meowy_smoke(fastdl_misses_smoke)              # files a server never delivers: statuses, the record, when a file is skipped
 	meowy_smoke(steam_ticket_smoke)               # the report's Steam ticket [--live <GarrysMod folder>]
 	meowy_smoke(timeline_smoke)                   # meowy.TimelineEvent's rules, no Steam
+	meowy_smoke(workshop_fast_smoke)              # fast Workshop items: CServerAddons::Think's checks on real client.dll bytes
 	meowy_smoke(updater_smoke SCRATCH)            # the signed updater: documents, who takes them, the stub's versions
 
 	# What tests/run_smokes.ps1 runs: "<name> scratch|plain" per line.
