@@ -34,19 +34,41 @@ This page says who it is, so anyone who wants to can check.
 
 ## What it does on your server
 
-- It joins as a player and stands still. It doesn't chat, move, buy or use anything.
-- On most servers it runs a small Lua script in its own game that counts, every five seconds:
-  - players who moved or turned (it can only see those near it, as with any player);
-  - players whose ping, score, DarkRP job or money changed, or who chatted or spoke.
-
-  This is everything any client receives.
-- If your server's anticheat stops that script, later visits run no code in your server's Lua at
-  all. They run the game's `status` command, which gives the scoreboard: pings and connection times.
-  They also read, from the observer's own module and only what the game already received:
+- It joins as a player and stands still at the spawn. It doesn't chat, move, buy or use anything.
+- By default a visit runs no code in your server's Lua at all. It runs the game's `status`
+  command, which gives the scoreboard: pings and connection times. It also reads, from the
+  observer's own module and only what the game already received:
   - the player positions the engine holds for players in its view;
   - the footsteps and other sounds the server sent it (the server sends footsteps to every
     player who can hear them);
   - the scoreboard data every client gets: score, deaths, team and health.
+- Only on a visit we queue by hand does it also run a small Lua script in its own game that
+  counts, every five seconds:
+  - players who moved or turned (it can only see those near it, as with any player);
+  - players whose ping, score, DarkRP job or money changed, or who chatted or spoke.
+
+  This is everything any client receives. If your server stops that script, or kicks the
+  observer for it, later visits to your server go back to `status` only.
+
+### What a server's anticheat will and won't see
+
+Be aware of how the observer is built, because some anticheats would call it suspicious:
+
+- **It runs its script through the game's Lua library directly** (`lua_shared`), not through
+  `RunString`. An anticheat that watches `RunString` or `CompileString` to block client Lua
+  won't see the script, so the observer can't be stopped that way. Kicking or banning its
+  SteamID or address does stop it.
+- **Its module is in the game's folders only while the game starts.** The loader goes into
+  `lua/bin` and a line into `menu.lua` just before launch, and both are removed once the module
+  has loaded, so a server's Lua that lists those folders finds nothing.
+- It never changes what it sends to the server, never reads memory the game didn't receive,
+  and never touches another player.
+
+We built it this way so a server faking its player count can't hide from it. It also means a
+server owner, an anticheat vendor or Valve could reasonably treat the observer as an unknown
+client tool: its Steam account could be kicked, banned or flagged, which would stop the checks.
+Who it is stays public (the table above), so a server that doesn't want it can block it, or opt
+out below.
 - It downloads your content like any player, with low texture quality, and skips models,
   materials and sounds unless your map needs them.
 
