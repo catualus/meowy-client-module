@@ -95,7 +95,8 @@ What Steam can undo, and what the launcher does about it:
 ## 5. Crash recovery
 
 **Watching.** Every 5 s while no game runs (every 500 ms for a minute after the launcher's own Play), one
-process snapshot looks for `gmod.exe`/`hl2.exe` whose image is inside the GarrysMod folder
+process snapshot looks for `gmod.exe`/`gmod_win64.exe`/`hl2.exe` whose image is inside the GarrysMod folder
+(`gmod_win64.exe`: the 64-bit game since the 2026-12 update, started by Steam directly)
 (`QueryFullProcessImageNameW` with `PROCESS_QUERY_LIMITED_INFORMATION`). Same-named processes that aren't
 the game are remembered only while they exist, so a game that gets a reused PID is still seen. Each game
 process is opened with `SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION` and waited on. In a session's
@@ -196,7 +197,8 @@ is kept yet.)
   `release_seq_<arch>.txt`; folders no pointer of either architecture names cleaned up. `current`,
   `previous` and `bad` are the stub's: the launcher never writes them;
 - only while the game is closed (the pack stages while it runs), a minute after start and every 6 hours;
-  the architecture the player runs (`bin\win64\gmod.exe` present → win64).
+  the architecture the player runs (`gmod_win64.exe` in the game's folder, since the 2026-12 update, or
+  the older `bin\win64\gmod.exe` present → win64).
 
 From outside the game two facts need care:
 - **The running version:** the stub's choice (current, then previous, if hash, bad list and policy allow),

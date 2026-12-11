@@ -38,6 +38,8 @@ namespace doctor
 		                             // "high_performance", "max_performance", "game_mode",
 		                             // "mixed_reality", or "" unknown
 		std::string arch;            // "x64" or "x86": this game build
+		std::string exe;             // the running exe from the game's folder on, e.g.
+		                             // "GarrysMod\gmod_win64.exe" (no user path), or ""
 	};
 
 	Facts Gather();

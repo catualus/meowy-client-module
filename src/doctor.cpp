@@ -20,6 +20,7 @@ namespace doctor
 
 #include <atomic>
 #include <cstring>
+#include <cwctype>
 #include <memory>
 
 namespace
@@ -225,6 +226,32 @@ namespace
 		}
 		return out;
 	}
+
+	// The running exe from "GarrysMod\" on (the 2026-12 update moved the 64-bit
+	// one from GarrysMod\bin\win64\gmod.exe to GarrysMod\gmod_win64.exe), or ""
+	// when it isn't under a GarrysMod folder. Nothing before that folder is kept:
+	// it can hold the Windows user name.
+	std::string GameExe()
+	{
+		wchar_t buf[MAX_PATH * 2];
+		const DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH * 2);
+		if (n == 0 || n >= MAX_PATH * 2)
+			return std::string();
+		const std::wstring path(buf, n);
+		std::wstring lower = path;
+		for (wchar_t& c : lower)
+			c = static_cast<wchar_t>(towlower(c));
+		const size_t at = lower.rfind(L"\\garrysmod\\");
+		if (at == std::wstring::npos)
+			return std::string();
+		const std::wstring tail = L"GarrysMod" + path.substr(at + 10);
+		const int len = WideCharToMultiByte(CP_UTF8, 0, tail.c_str(), static_cast<int>(tail.size()), nullptr, 0, nullptr, nullptr);
+		if (len <= 0)
+			return std::string();
+		std::string out(static_cast<size_t>(len), '\0');
+		WideCharToMultiByte(CP_UTF8, 0, tail.c_str(), static_cast<int>(tail.size()), &out[0], len, nullptr, nullptr);
+		return out;
+	}
 }
 
 namespace doctor
@@ -233,6 +260,7 @@ namespace doctor
 	{
 		Facts f;
 		f.arch = sizeof(void*) == 8 ? "x64" : "x86";
+		f.exe = GameExe();
 		try
 		{
 			std::vector<Found> found = EnumerateAdapters();

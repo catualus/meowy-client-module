@@ -2197,7 +2197,7 @@ namespace
 
 	// --- PC doctor (doctor.h, src/lua/doctor*.lua) -------------------------------
 
-	// Menu: meowy.DoctorFacts() -> { arch, gpu_time_known, on_battery, battery_saver,
+	// Menu: meowy.DoctorFacts() -> { arch, exe ("GarrysMod\..." or absent), gpu_time_known, on_battery, battery_saver,
 	// power_mode, adapters = { { name, vram_mb, perf_rank, power_rank, share } } }.
 	// Read-only, local; no adapter LUIDs or serials.
 	int DoctorFacts(lua_State* L)
@@ -2207,6 +2207,7 @@ namespace
 		LUA->CreateTable();
 		LUA->PushString(f.arch.c_str());
 		LUA->SetField(-2, "arch");
+		if (!f.exe.empty()) { LUA->PushString(f.exe.c_str()); LUA->SetField(-2, "exe"); }
 		LUA->PushBool(f.gpuTimeKnown);
 		LUA->SetField(-2, "gpu_time_known");
 		if (f.onBattery >= 0) { LUA->PushBool(f.onBattery == 1); LUA->SetField(-2, "on_battery"); }
@@ -6229,7 +6230,7 @@ int MenuOpenBody(ILuaBase* LUA)
 	SetFunction(LUA, "SetMulticoreManaged", Guarded<SetMulticoreManaged>);
 	SetFunction(LUA, "FastClientDb", Guarded<FastClientDb>);
 	SetFunction(LUA, "ClientDbMode", Guarded<ClientDbMode>);
-	// The Vulkan renderer: only where it's offered (64-bit gmod.exe in bin\win64).
+	// The Vulkan renderer: only where it's offered (64-bit Garry's Mod: bin\win64\gmod.exe, or gmod_win64.exe since 2026-12).
 	if (!DxvkPaths().dll.empty())
 	{
 		SetFunction(LUA, "Dxvk", Guarded<Dxvk>);

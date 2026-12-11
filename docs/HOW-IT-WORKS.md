@@ -400,7 +400,12 @@ on Direct3D 9, 1% low 82 against 73, 0.1% low 46 against 35, and no frame over 5
 (the longest 43 ms against 102). A singleplayer bench on the same PC a month earlier had DXVK slower
 (-6% to -31%), so it is a switch, not a default.
 
-The game loads `d3d9.dll` from `gmod.exe`'s own folder before Windows' own, so the switch is a file.
+The game loads `d3d9.dll` from its DLLs' folder, `GarrysMod\bin\win64`, before Windows' own, so the
+switch is a file. Until the 2026-12 update the 64-bit exe was `bin\win64\gmod.exe`, in that folder;
+since then it's `GarrysMod\gmod_win64.exe`, beside the 32-bit `gmod.exe`, and the DLLs stayed in
+`bin\win64`. `shaderapidx9.dll` there still loads `d3d9.dll` from its own folder first (checked
+2026-12-11 with a copy of Windows' own), so the files stay in `bin\win64` for both layouts and never
+go in `GarrysMod\`, where the 32-bit `gmod.exe` would find a 64-bit `d3d9.dll`.
 The pack carries DXVK 3.1.1's x64 `d3d9.dll` (zlib licence): `dxvk-3.1.1.tar.gz` from DXVK's GitHub
 release is downloaded at build time, pinned by its SHA-256, and the one DLL in it is pinned by its own
 (`c126316f…`); the build packs it with Windows' LZMS compression (7.3 MB as a file, 2.6 MB inside
@@ -418,8 +423,8 @@ pack sets the count back to zero when it reaches the main menu. After two starts
 got there (DXVK crashing the game while the device is made, a driver fault), the third start's shim
 loads Windows' own `d3d9.dll` instead and notes that it did; at that start's menu the pack takes its
 files out, turns the switch's guard off and tells the player, the same as below. The shim draws and
-changes nothing itself. The in-game browser's helper processes are `gmod.exe` too, started from the
-same folder (`--type=renderer`, `--type=utility`, ...), so they load the shim as well: a process with
+changes nothing itself. The in-game browser's helper processes run the game's own exe too
+(`--type=renderer`, `--type=utility`, ...), so they load the shim as well: a process with
 Chromium's `--type=` switch never reads or writes the count and always gets Windows' `d3d9.dll`. Helpers
 start and restart at any time, after the menu has reset the count, and counting them would turn the
 switch off for crashes that never happened; Chromium also keeps the Direct3D it was built for, without a

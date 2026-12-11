@@ -165,18 +165,25 @@ impl Game {
         std::fs::read_to_string(&self.manifest).ok().map(|t| AppManifest::parse(&t))
     }
 
-    /// The game build the player runs: the x86-64 branch has bin\win64\gmod.exe.
+    /// The game build the player runs: 64-bit when there's a 64-bit exe, the
+    /// x86-64 branch's bin\win64\gmod.exe or, since the 2026-12 update,
+    /// gmod_win64.exe in the game's folder (beside the 32-bit gmod.exe).
     pub fn arch(&self) -> &'static str {
-        if self.root.join("bin\\win64\\gmod.exe").is_file() {
-            "win64"
-        } else {
-            "win32"
-        }
+        arch_of(&self.root)
     }
 
     /// The pack's DLLs in `garrysmod\lua\bin` that aren't there.
     pub fn missing_modules(&self) -> Vec<&'static str> {
         MODULES.iter().copied().filter(|m| !self.garrysmod.join("lua\\bin").join(m).is_file()).collect()
+    }
+}
+
+/// `Game::arch` for the game folder `root`.
+pub fn arch_of(root: &Path) -> &'static str {
+    if root.join("gmod_win64.exe").is_file() || root.join("bin\\win64\\gmod.exe").is_file() {
+        "win64"
+    } else {
+        "win32"
     }
 }
 
@@ -227,6 +234,21 @@ pub fn connect_url(address: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arch_from_the_game_folder() {
+        let dir = std::env::temp_dir().join(format!("meowy_arch_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("bin\\win64")).unwrap();
+        std::fs::write(dir.join("gmod.exe"), b"x").unwrap();
+        assert_eq!(arch_of(&dir), "win32", "only the 32-bit root gmod.exe");
+        std::fs::write(dir.join("gmod_win64.exe"), b"x").unwrap();
+        assert_eq!(arch_of(&dir), "win64", "the 2026-12 layout: gmod_win64.exe beside it");
+        std::fs::remove_file(dir.join("gmod_win64.exe")).unwrap();
+        std::fs::write(dir.join("bin\\win64\\gmod.exe"), b"x").unwrap();
+        assert_eq!(arch_of(&dir), "win64", "the older x86-64 branch: bin\\win64\\gmod.exe");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     const LIBRARIES: &str = r#""libraryfolders"
 {
