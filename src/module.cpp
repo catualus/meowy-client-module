@@ -4701,6 +4701,11 @@ local function verdictOf(address)
 	if r and r.source == "players" then return r end
 	local m = mine[address]
 	if m and SysTime() - m.at < RECHECK then
+		-- A fake from the observer's visit (two kinds of evidence) stands.
+		if r and r.source == "observer" and r.verdict == "fake" then return r end
+		-- This PC's own check reads public data only: suspicious at most, never a
+		-- count (the backend's rule since 2026-12-11).
+		if m.verdict == "fake" then return { verdict = "suspicious", reasons = m.reasons, at = m.at } end
 		if m.verdict ~= "ok" then return m end
 		if r and r.source == "observer" and (r.verdict == "verified" or r.verdict == "unverified" or r.verdict == "suspicious" or r.verdict == "checked") then return r end
 		return nil
