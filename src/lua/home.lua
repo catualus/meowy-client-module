@@ -1025,6 +1025,11 @@ if concommand then
 	-- meowy_content_get_ready <address>: "Get ready" for a server, from the console.
 	-- (The whole argument string: the console splits "a.b.c.d:port" at the colon.)
 	concommand.Add("meowy_content_get_ready", function(_, _, _, argStr)
+		-- "Get ready" lifts the size cap, so a server must not be able to queue it.
+		if meowy.MenuCommandSettled and not meowy.MenuCommandSettled() then
+			MsgN("[Meowy Client Pack] meowy_content_get_ready only runs at the main menu, a few seconds after leaving a server")
+			return
+		end
 		MeowyClientPackPrepare(isstring(argStr) and (argStr:gsub("%s", "")) or nil)
 	end, nil, "Meowy Client Pack: download a server's Workshop content now (its advert and last join's list)")
 end
@@ -1042,6 +1047,10 @@ if concommand then
 		end
 	end, nil, "Meowy Client Pack: list the main menu's Home card, numbered")
 	concommand.Add("meowy_home_join", function(_, _, args)
+		if meowy.MenuCommandSettled and not meowy.MenuCommandSettled() then
+			MsgN("[Meowy Client Pack] meowy_home_join only runs at the main menu, a few seconds after leaving a server")
+			return
+		end
 		MeowyClientPackHomeJoin(args and args[1])
 	end, nil, "Meowy Client Pack: join row <n> of meowy_home")
 end

@@ -1390,7 +1390,13 @@ function MeowyClientPackContinue()
 	join(address)
 end
 if concommand then
-	concommand.Add("meowy_continue", function() MeowyClientPackContinue() end, nil,
+	concommand.Add("meowy_continue", function()
+		if meowy.MenuCommandSettled and not meowy.MenuCommandSettled() then
+			log("continue: meowy_continue only runs at the main menu, a few seconds after leaving a server")
+			return
+		end
+		MeowyClientPackContinue()
+	end, nil,
 		"Meowy Client Pack: join the last server you played on (the main menu's Continue)")
 end
 

@@ -74,6 +74,16 @@ local PROTECTED = {
 	meowy_hook_reports = number,
 	-- Shared Workshop lists (home.lua): only the player turns it on.
 	meowy_share_content = number,
+	-- Added 2026-12-11. Each one either changes what the game loads into its
+	-- own process or starts downloads, so a server must not be able to flip it:
+	meowy_dxvk = number,                      -- places d3d9.dll beside gmod.exe for the next start
+	meowy_hitch_sampler = number,             -- suspends the main thread to sample it
+	meowy_shader_warm = number,               -- experimental shader warming
+	meowy_skipmatreload_anyserver = number,   -- the material reload patch on every server
+	meowy_prewarm_workshop = number,          -- Workshop downloads before a join
+	meowy_server_requests = number,           -- whether servers may ask for grants at all
+	meowy_loadingscreen = number,
+	meowy_loadingscreen_everywhere = number,
 }
 
 -- Meowy Network's signed policy (policy.h) can turn a setting off ("off
@@ -292,10 +302,11 @@ end)
 -- approved values only, the file's text made again only when a value differs.
 local SETTLE_EVERY = 0.25
 local nextSettle, nextSave, written, text, values = 0, 0, nil, nil, {}
+local lastJoinAt = -math.huge   -- SysTime() of the last frame a join was running
 hook.Add("Think", "MeowyClientPack.SaveSettings", function()
 	local now, j = SysTime(), joining()
 	if j and not wasJoining then told = {} end   -- each join logs its own put-backs
-	if j then joinedEver = true end
+	if j then joinedEver, lastJoinAt = true, now end
 	wasJoining = j
 	if now >= nextSettle then
 		nextSettle = now + SETTLE_EVERY
@@ -316,3 +327,13 @@ hook.Add("Think", "MeowyClientPack.SaveSettings", function()
 	if written == nil then written = text return end -- in effect at start; nothing to write
 	if text ~= written and meowy.MenuSettingsWrite(text) then written = text end
 end)
+
+-- May a console command that downloads or joins run now? A server's client Lua
+-- can queue any menu command with RunConsoleCommand, including after a
+-- `disconnect` it queued first, so such a command runs only at the main menu
+-- with no join running and none for `grace` seconds (default 5). The menu's
+-- own buttons call the functions directly and don't go through this.
+function meowy.MenuCommandSettled(grace)
+	if joining() then return false end
+	return SysTime() - lastJoinAt >= (tonumber(grace) or 5)
+end
