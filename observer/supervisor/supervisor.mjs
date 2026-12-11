@@ -9,8 +9,14 @@
  *   MEOWY_OBSERVER_MANAGE_GAME  on Linux (the VM) the supervisor starts GMod for
  *                               a round of visits and quits it afterwards; set 0
  *                               to start the game yourself (as on Windows)
- *   MEOWY_OBSERVER_CONFIRM      set 0 to stop clicking through Steam's "another
- *                               session is playing" prompt when launching
+ *   MEOWY_OBSERVER_CONFIRM      set 1 to click through Steam's "logged in on
+ *                               another computer already playing" prompt when
+ *                               launching. Off by default: that prompt means the
+ *                               account is being played somewhere else (its owner
+ *                               plays other games on it), and Continue would end
+ *                               that session. Instead visits wait, and a launch is
+ *                               tried again every ACCOUNT_RECHECK_MS until it goes
+ *                               through.
  *   MEOWY_OBSERVER_GAME_USER    on the VM: the user Steam and GMod run as. Then
  *                               everything done to the game (start, quit, the
  *                               loader, emptying its folders) runs as that user,
@@ -38,7 +44,11 @@ const TOKEN = process.env.SERVER_REP_OBSERVER_TOKEN || '';
 // Kept in memory only: no program started from here inherits it.
 delete process.env.SERVER_REP_OBSERVER_TOKEN;
 const MANAGE_GAME = process.platform === 'linux' && process.env.MEOWY_OBSERVER_MANAGE_GAME !== '0';
-const CONFIRM = MANAGE_GAME && process.env.MEOWY_OBSERVER_CONFIRM !== '0';
+const CONFIRM = MANAGE_GAME && process.env.MEOWY_OBSERVER_CONFIRM === '1';
+// What a launch answers when Steam says the account is playing on another computer.
+export const ACCOUNT_BUSY = 'account_busy';
+// The game side's exit code for it (game-ctl start).
+const EXIT_ACCOUNT_BUSY = 3;
 const GAME_USER = (MANAGE_GAME && process.env.MEOWY_OBSERVER_GAME_USER) || '';
 const GAME_CTL = process.env.MEOWY_OBSERVER_GAME_CTL || '/opt/observer/game-ctl';
 const POLL_MS = 60 * 1000;
@@ -146,10 +156,11 @@ const run = (cmd, args) =>
 
 // A game-ctl command, run as the game user. sudo starts it with a fresh
 // environment, and sudo itself gets only PATH from here. Its output goes to
-// this log; true if it succeeded. The last command's output stays in
-// lastGameOutput (the game's side, so data only, never trusted).
+// this log; its exit code (-1 when it timed out or couldn't run). The last
+// command's output stays in lastGameOutput (the game's side, so data only,
+// never trusted).
 let lastGameOutput = '';
-function asGame(args, timeout = 60000) {
+function asGameCode(args, timeout = 60000) {
   return new Promise((resolve) =>
     execFile(
       'sudo',
@@ -159,12 +170,18 @@ function asGame(args, timeout = 60000) {
         const out = `${stdout || ''}${stderr || ''}`.trim();
         lastGameOutput = out.slice(-65536);
         if (out) console.log(out.slice(-8192));
-        if (err) log('error', { err: `game-ctl ${args[0]}: ${err.killed ? 'timed out' : (err.code ?? err.message)}` });
-        resolve(!err);
+        const code = !err ? 0 : !err.killed && typeof err.code === 'number' ? err.code : -1;
+        // The account in use elsewhere is an answer, not an error (the game side logs it).
+        if (err && !(args[0] === 'start' && code === EXIT_ACCOUNT_BUSY)) {
+          log('error', { err: `game-ctl ${args[0]}: ${err.killed ? 'timed out' : (err.code ?? err.message)}` });
+        }
+        resolve(code);
       },
     ),
   );
 }
+// true if it succeeded.
+const asGame = async (args, timeout) => (await asGameCode(args, timeout)) === 0;
 
 // What's done to the game's own folders: as the game user when there is one.
 const arm = () => (GAME_USER ? asGame(['arm']) : armLoader());
@@ -285,10 +302,12 @@ async function pixel(x, y) {
 }
 
 // "You are logged in on another computer already playing ..." (the account
-// idling elsewhere, e.g. an hour booster) is drawn inside Steam's main window,
-// centred, with Continue just right of and below the centre. Enter doesn't
-// answer it; a click does - but only when it's really there: Continue's blue
-// under the click, and the dialog's dark grey to the left of the buttons.
+// being played somewhere else: its owner plays other games on it) is drawn
+// inside Steam's main window, centred, with Continue just right of and below
+// the centre. Continue would end that other session, so it's clicked only with
+// MEOWY_OBSERVER_CONFIRM=1; otherwise the launch reports ACCOUNT_BUSY. Enter
+// doesn't answer it; a click does - but only when it's really there: Continue's
+// blue under the click, and the dialog's dark grey to the left of the buttons.
 // Clicking blind lands on whatever Steam shows (once, a store page).
 async function promptAt() {
   const w = await steamWindow();
@@ -334,11 +353,18 @@ async function startGame() {
   disarmOnceLoaded(logFrom).catch((err) => log('error', { err: `loader: ${err.message}` }));
   blockingWindows = null;
   if (GAME_USER) {
-    const ok = (await asGame(['start'], LAUNCH_TIMEOUT_MS + 60000)) && (await gameRunning());
+    const code = await asGameCode(['start'], LAUNCH_TIMEOUT_MS + 60000);
+    if (code === EXIT_ACCOUNT_BUSY) {
+      await disarm();
+      return ACCOUNT_BUSY;
+    }
+    const ok = code === 0 && (await gameRunning());
     if (!ok) blockingWindows = blockingFromOutput(lastGameOutput);
     return ok;
   }
-  return launchAndConfirm();
+  const r = await launchAndConfirm();
+  if (r === ACCOUNT_BUSY) await disarm();
+  return r;
 }
 
 // The names of the windows on the display, other than Steam's own main window
@@ -387,8 +413,9 @@ export function launchFailedWhy(windows) {
   return 'the game did not start (Steam never launched it, not even after a Steam restart)';
 }
 
-// Launch, click through Steam's prompt when it's shown, and ask again when
-// nothing at all happened.
+// Launch, and ask again when nothing at all happened. Steam's "playing on
+// another computer" prompt (seen twice, a few seconds apart) ends it with
+// ACCOUNT_BUSY, unless MEOWY_OBSERVER_CONFIRM=1 has it clicked through.
 export async function launchAndConfirm() {
   await launch();
   const started = Date.now();
@@ -396,13 +423,22 @@ export async function launchAndConfirm() {
   let launches = 1;
   let lastLaunch = started;
   let lastClick = 0;
+  let promptSeen = 0;
   while (Date.now() - started < LAUNCH_TIMEOUT_MS) {
     await sleep(3000);
     if (await gameRunning()) {
       log('game_running', { seconds: Math.round((Date.now() - started) / 1000), clicks, launches });
       return true;
     }
-    const p = CONFIRM ? await promptAt() : { shown: false };
+    const p = MANAGE_GAME ? await promptAt() : { shown: false };
+    if (p.shown && !CONFIRM) {
+      if (++promptSeen >= 2) {
+        log('account_in_use', { note: 'Steam says the account is playing on another computer: not taking it over' });
+        return ACCOUNT_BUSY;
+      }
+      continue;
+    }
+    promptSeen = 0;
     if (p.shown && clicks < 4 && Date.now() - lastClick > 8000) {
       clicks++;
       lastClick = Date.now();
@@ -475,23 +511,78 @@ export async function restartSteam({ ctl = () => asGame(['restart-steam']), up =
 }
 
 // startGame, and when the launch goes unanswered, a fresh Steam and one more try.
+// ACCOUNT_BUSY when the account is playing on another computer: not a failure,
+// and Steam is restarted so the prompt and its launch don't linger.
 export async function startGameOrRecover({ start = startGame, restart = restartSteam } = {}) {
-  if (await start()) {
+  // Without a game user there's no observer-desktop to bring Steam back.
+  const canRestart = GAME_USER || restart !== restartSteam;
+  const busy = async () => {
+    launchFailures = 0;
+    if (canRestart) await restart();
+    return ACCOUNT_BUSY;
+  };
+  const first = await start();
+  if (first === ACCOUNT_BUSY) return busy();
+  if (first) {
     launchFailures = 0;
     return true;
   }
-  // Without a game user there's no observer-desktop to bring Steam back.
-  if (GAME_USER || restart !== restartSteam) {
+  if (canRestart) {
     log('steam_restart', { note: 'a launch went unanswered' });
-    if ((await restart()) && (await start())) {
-      launchFailures = 0;
-      log('steam_restart_ok');
-      return true;
+    if (await restart()) {
+      const again = await start();
+      if (again === ACCOUNT_BUSY) return busy();
+      if (again) {
+        launchFailures = 0;
+        log('steam_restart_ok');
+        return true;
+      }
     }
   }
   launchFailures++;
   return false;
 }
+
+// --- the account played on another computer ----------------------------------
+// The observer's Steam account is also its owner's, who plays other games on
+// it. While Steam says it's playing elsewhere, no visit is taken: a launch is
+// tried again every ACCOUNT_RECHECK_MS (it only shows the prompt on the VM, and
+// nothing is clicked), and visits resume by themselves once one goes through.
+export const ACCOUNT_RECHECK_MS = 10 * 60 * 1000;
+let accountPaused = false;
+let accountBusySince = 0;
+let accountTriedAt = 0;
+
+export function markAccountBusy(now = Date.now) {
+  if (!accountPaused) {
+    accountPaused = true;
+    accountBusySince = now();
+    log('account_in_use_paused', { recheckMinutes: ACCOUNT_RECHECK_MS / 60000 });
+  }
+  accountTriedAt = now();
+}
+
+export const accountBusy = () => accountPaused;
+
+// While paused: true once a launch went through (the game is up, visits go on),
+// false while the account is still in use or it isn't time to try yet.
+export async function accountFreeAgain({ start = startGameOrRecover, now = Date.now } = {}) {
+  if (!accountPaused) return true;
+  if (now() - accountTriedAt < ACCOUNT_RECHECK_MS) return false;
+  accountTriedAt = now();
+  const r = await start();
+  if (r === ACCOUNT_BUSY) return false;
+  if (!r) return false; // another kind of failure: counted by startGameOrRecover
+  log('account_free', { minutes: Math.round((now() - accountBusySince) / 60000) });
+  accountPaused = false;
+  return true;
+}
+
+export const resetAccountBusy = () => {
+  accountPaused = false;
+  accountBusySince = 0;
+  accountTriedAt = 0;
+};
 
 // --- the disk -----------------------------------------------------------------
 // Every server visited leaves its Workshop addons and downloads behind; on
@@ -893,9 +984,13 @@ async function visit(job) {
   let inGame = false;
   let lastA2s = 0;
   // The module reads job.json when it loads, so the game starts after it's written.
-  if (MANAGE_GAME && !(await startGameOrRecover())) {
-    return failed(job, launchFailedWhy(blockingWindows));
+  const launched = MANAGE_GAME ? await startGameOrRecover() : true;
+  if (launched === ACCOUNT_BUSY) {
+    // Our side, not the server's: the backend frees it, as after a crash.
+    markAccountBusy();
+    return failed(job, "the observer's Steam account was playing on another computer");
   }
+  if (!launched) return failed(job, launchFailedWhy(blockingWindows));
   let checks = 0;
   // A kick or refusal line seen in the console: believed only once the menu
   // says the game really left (any player's chat, or the server's own prints,
@@ -1049,6 +1144,8 @@ async function main() {
           launchFailures = 0;
           break;
         }
+        // The account playing on another computer: no visit until a launch goes through.
+        if (MANAGE_GAME && accountBusy() && !(await accountFreeAgain())) break;
         // Room on the disk for the next server's addons, or no visit at all.
         if (MANAGE_GAME && GAME_USER && !(await keepDiskFree())) {
           log('disk_full_paused', { minutes: LAUNCH_PAUSE_MS / 60000, note: 'the disk is still full after pruning: check df -h / in the VM' });
@@ -1091,7 +1188,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exit(2);
   }
   command()
-    .then((ok) => game && process.exit(ok === false ? 1 : 0))
+    .then((ok) => game && process.exit(ok === ACCOUNT_BUSY ? EXIT_ACCOUNT_BUSY : ok === false ? 1 : 0))
     .catch((err) => {
       log('fatal', { err: err.message });
       process.exit(1);
