@@ -2,9 +2,10 @@
 
 The pack's **Vulkan renderer (DXVK)** switch (Meowy settings → Performance) runs Garry's Mod
 through Vulkan instead of Direct3D 9. On the PC we measured it on (Ryzen 7 6800H, RTX 3070 Ti
-Laptop), our server ran about 26% faster on average, with better lows and no long hitches. It was
-slower in singleplayer, though, and we've only tried one PC. Before it can be on for everyone, we
-need numbers from other PCs: AMD and Intel graphics especially, and older cards.
+Laptop), our server ran about 26% faster with it before Garry's Mod's December 2026 update, and
+about 12% slower after it, with worse lows. It was slower in singleplayer too, and we've only tried
+one PC. We need numbers from other PCs, on the current game: AMD and Intel graphics especially,
+and older cards.
 
 It takes about 10 minutes. Nothing is sent anywhere: you send us the file yourself.
 

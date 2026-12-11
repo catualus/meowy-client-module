@@ -398,7 +398,11 @@ stock, about 320 against 280 fps and a 1% low of about 200 against 182; a 10-min
 per renderer (a fixed route through the map's doors, about 20 laps) averaged 269 fps on DXVK and 214
 on Direct3D 9, 1% low 82 against 73, 0.1% low 46 against 35, and no frame over 50 ms against five
 (the longest 43 ms against 102). A singleplayer bench on the same PC a month earlier had DXVK slower
-(-6% to -31%), so it is a switch, not a default.
+(-6% to -31%), so it is a switch, not a default. After Garry's Mod's December update (public build
+27128702, the 64-bit game now `gmod_win64.exe`), the same PC on the same server, 2026-12-11, 60 s
+each at the spawn with `meowy_bench`: DXVK 238 fps average, 1% low 137, 0.1% low 109, longest frame
+42 ms; Direct3D 9 270, 159, 130, 36 ms. DXVK was about 12% slower, so the earlier gain doesn't hold
+on the current build.
 
 The game loads `d3d9.dll` from its DLLs' folder, `GarrysMod\bin\win64`, before Windows' own, so the
 switch is a file. Until the 2026-12 update the 64-bit exe was `bin\win64\gmod.exe`, in that folder;

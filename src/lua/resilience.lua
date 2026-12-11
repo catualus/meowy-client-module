@@ -826,9 +826,10 @@ local function openSettings(startTab)
 		if dxvkSetting then
 			local note, guardOff = meowy.DxvkNote()
 			local text = "Draws the game through Vulkan instead of Direct3D 9, with DXVK 3.1.1 (the pack puts its d3d9.dll next to "
-				.. "gmod.exe, and takes it out again when you turn this off). On our server it ran smoother on the PC we tested: "
-				.. "about 25% more frames on average and no long hitches in a 10-minute run, but it was slower in singleplayer, so "
-				.. "it depends on the PC. Needs a graphics driver with Vulkan 1.3. Takes effect the next time the game starts. "
+				.. "the game, and takes it out again when you turn this off). Whether it helps depends on the PC and the game's "
+				.. "version: on the PC we tested it was faster on our server before Garry's Mod's December 2026 update, and about "
+				.. "12% slower after it. Try it and compare (meowy_bench). Needs a graphics driver with Vulkan 1.3. Takes effect "
+				.. "the next time the game starts. "
 				.. "If the game closes unexpectedly twice in a row with it, it's turned off and you're told. Off by default."
 			if isstring(note) and note ~= "" then text = text .. " " .. note end
 			local t = UI.Toggle(nil, "Vulkan renderer (DXVK)", text, dxvkSetting:GetBool() and not guardOff, function(on)
